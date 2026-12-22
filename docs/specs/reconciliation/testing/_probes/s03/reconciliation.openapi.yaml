@@ -1,0 +1,463 @@
+openapi: 3.1.0
+info:
+  title: ezBookkeeping 对账最小契约 · 评审稿
+  version: 0.3.0
+  description: 三个拟新增接口和一个原生只读投影。金额单位为分，时间为 Unix 秒。
+security:
+- bearerAuth: []
+paths:
+  /api/v1/reconciliation/batches/commit.json:
+    post:
+      operationId: commit
+      summary: 冻结选择并受理。局部过期通过逐项 stale 返回。
+      responses:
+        '200':
+          description: 成功，命令可能仍在执行
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommandReply'
+        '400':
+          description: 请求无效或原生记录不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未授权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 权限不足
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: 服务异常
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 资源不可见
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 请求号冲突或选择无法恢复
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Commit'
+  /api/v1/reconciliation/batches/progress.json:
+    get:
+      operationId: progress
+      summary: 按 commandId 或 requestId 只读查询，恰好传一个。
+      responses:
+        '200':
+          description: 成功，命令可能仍在执行
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommandReply'
+        '400':
+          description: 请求无效或原生记录不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未授权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 权限不足
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: 服务异常
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 资源不可见
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: requestId
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+      - name: commandId
+        in: query
+        required: false
+        schema:
+          type: string
+          minLength: 1
+      x-exactly-one-query:
+      - requestId
+      - commandId
+  /api/v1/reconciliation/batches/retry.json:
+    post:
+      operationId: retry
+      summary: 引用原命令，用新的请求号只重试失败事件。
+      responses:
+        '200':
+          description: 成功，命令可能仍在执行
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/CommandReply'
+        '400':
+          description: 请求无效或原生记录不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未授权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 权限不足
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: 服务异常
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '404':
+          description: 资源不可见
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '409':
+          description: 请求号冲突或选择无法恢复
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: '#/components/schemas/Retry'
+  /api/v1/transactions/get.json:
+    get:
+      operationId: nativeRead
+      summary: 复用原生交易详情，校验消费方使用的最小字段集。
+      responses:
+        '200':
+          description: 成功，命令可能仍在执行
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/NativeReadProjectionReply'
+        '400':
+          description: 请求无效或原生记录不存在
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '401':
+          description: 未授权
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '403':
+          description: 权限不足
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+        '500':
+          description: 服务异常
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/Error'
+      parameters:
+      - name: id
+        in: query
+        required: true
+        schema: &id002
+          type: string
+          minLength: 1
+          pattern: ^[1-9][0-9]{0,18}$
+      - name: with_pictures
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: trim_account
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: trim_category
+        in: query
+        required: false
+        schema:
+          type: boolean
+      - name: trim_tag
+        in: query
+        required: false
+        schema:
+          type: boolean
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+  schemas:
+    Commit:
+      type: object
+      properties:
+        requestId:
+          type: string
+          minLength: 1
+        batchId:
+          type: string
+          minLength: 1
+        previewRev:
+          type: integer
+          minimum: 1
+          maximum: 9007199254740991
+        eventIds: &id001
+          type: array
+          items:
+            type: string
+            minLength: 1
+          minItems: 1
+          uniqueItems: true
+      required:
+      - requestId
+      - batchId
+      - previewRev
+      - eventIds
+      additionalProperties: false
+    Retry:
+      type: object
+      properties:
+        requestId:
+          type: string
+          minLength: 1
+        commandId:
+          type: string
+          minLength: 1
+        eventIds: *id001
+      required:
+      - requestId
+      - commandId
+      - eventIds
+      additionalProperties: false
+    Error:
+      type: object
+      properties:
+        success:
+          type: boolean
+          const: false
+        errorCode:
+          type: integer
+          minimum: 0
+        errorMessage:
+          type: string
+          minLength: 1
+        path:
+          type: string
+        context:
+          type: object
+      required:
+      - success
+      - errorCode
+      - errorMessage
+      - path
+      additionalProperties: true
+    Item:
+      type: object
+      properties:
+        eventId:
+          type: string
+          minLength: 1
+        state:
+          type: string
+          minLength: 1
+          enum:
+          - queued
+          - running
+          - waiting
+          - failed
+          - stale
+          - stopped
+          - succeeded
+        reused:
+          type: boolean
+        transactionIds:
+          type: array
+          items: *id002
+          uniqueItems: true
+        reason:
+          type: string
+          minLength: 1
+      required:
+      - eventId
+      - state
+      - reused
+      - transactionIds
+      additionalProperties: true
+    Counts:
+      type: object
+      properties:
+        total:
+          type: integer
+          minimum: 0
+        queued:
+          type: integer
+          minimum: 0
+        running:
+          type: integer
+          minimum: 0
+        waiting:
+          type: integer
+          minimum: 0
+        failed:
+          type: integer
+          minimum: 0
+        stale:
+          type: integer
+          minimum: 0
+        stopped:
+          type: integer
+          minimum: 0
+        succeeded:
+          type: integer
+          minimum: 0
+      required:
+      - total
+      - queued
+      - running
+      - waiting
+      - failed
+      - stale
+      - stopped
+      - succeeded
+      additionalProperties: true
+    Command:
+      type: object
+      properties:
+        commandId:
+          type: string
+          minLength: 1
+        requestId:
+          type: string
+          minLength: 1
+        batchId:
+          type: string
+          minLength: 1
+        state:
+          type: string
+          minLength: 1
+          enum:
+          - queued
+          - running
+          - partial
+          - completed
+          - stopped
+        counts:
+          $ref: '#/components/schemas/Counts'
+        items:
+          type: array
+          minItems: 1
+          items:
+            $ref: '#/components/schemas/Item'
+      required:
+      - commandId
+      - requestId
+      - batchId
+      - state
+      - counts
+      - items
+      additionalProperties: true
+    NativeReadProjection:
+      type: object
+      properties:
+        id: *id002
+        type:
+          type: integer
+          enum:
+          - 1
+          - 2
+          - 3
+          - 4
+        sourceAccountId: *id002
+        sourceAmount:
+          type: integer
+          minimum: -9007199254740991
+          maximum: 9007199254740991
+        time:
+          type: integer
+          minimum: 0
+        categoryId:
+          type: string
+          minLength: 1
+          pattern: ^[0-9]+$
+      required:
+      - id
+      - type
+      - sourceAccountId
+      - sourceAmount
+      - time
+      - categoryId
+      additionalProperties: true
+    CommandReply:
+      type: object
+      properties:
+        success:
+          type: boolean
+          const: true
+        result:
+          $ref: '#/components/schemas/Command'
+      required:
+      - success
+      - result
+      additionalProperties: true
+    NativeReadProjectionReply:
+      type: object
+      properties:
+        success:
+          type: boolean
+          const: true
+        result:
+          $ref: '#/components/schemas/NativeReadProjection'
+      required:
+      - success
+      - result
+      additionalProperties: true

@@ -4,6 +4,10 @@
 
 ## 设计评审入口
 
+**当前进度**　[交接与复跑指南](reconciliation/HANDOFF.md) · [详细设计 v1.0](reconciliation/design-v1.md) · [一致性审查](reconciliation/review-v1.md) · [测试专项](reconciliation/testing/S01-overview.md)
+
+下方截图记录早期流程。最新交互以原型 HTML 为准。
+
 先在[页面规格](reconciliation/pages.md)看期初、期末和当前余额如何随操作变化。下载[离线交互原型](reconciliation/prototype.html)，用浏览器打开，保留默认五份示例文件，点击一次「确认入账」后核对书店差异。进入招行储蓄卡录入期末 490 元，按缺口提示补交中旬账单，再确认期初、查看当前余额。
 
 ![3 月对账单，490 元期末凭证反推 600 元期初，等待确认](reconciliation/statement.webp)

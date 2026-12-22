@@ -1,0 +1,16 @@
+<!doctype html><meta charset="utf-8"><title>MSW smoke test</title>
+<script type="module">
+import {setupWorker} from 'msw/browser'
+import {run} from './suite.mjs'
+let worker
+try{
+ const log=await run(location.origin,async handlers=>{
+  if(!worker){
+   worker=setupWorker(...handlers)
+   await worker.start({quiet:true,onUnhandledRequest:'error'})
+  }else worker.resetHandlers(...handlers)
+  return ()=>{}
+ })
+ window.out={log}
+}catch(e){window.out={error:String(e)}}finally{worker?.stop()}
+</script>

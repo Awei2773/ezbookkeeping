@@ -1,0 +1,10 @@
+{
+  "version": 1, "currency": "CNY", "unit": "fen", "timezone": "Asia/Shanghai",
+  "initial": {"card":60000,"wallet":9000,"fund":4000},
+  "batches": {"early":["pay","fund"],"middle":["refund"]},
+  "events": {
+    "pay":{"date":"2026-03-06","evidence":["wx:1","cmb:1"],"tx":["901","902"],"delta":{"card":-5000,"wallet":-2500},"expense":7500},
+    "fund":{"date":"2026-03-24","evidence":["cmb:3"],"tx":["903","904"],"delta":{"card":-8000,"fund":8000},"expense":0},
+    "refund":{"date":"2026-03-14","evidence":["cmb:2"],"requires":"pay","tx":["905"],"delta":{"card":2000},"expense":-2000}
+  }
+}
