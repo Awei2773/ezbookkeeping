@@ -4,7 +4,7 @@
 
 ## 设计评审入口
 
-先在[页面规格](reconciliation/pages.md)看期初、期末和当前余额如何随操作变化。下载[离线交互原型](reconciliation/prototype.html)，用浏览器打开，选择“缺少十天”，依次补录退款、预览期初、确认设置、查看当前余额。
+先在[页面规格](reconciliation/pages.md)看期初、期末和当前余额如何随操作变化。下载[离线交互原型](reconciliation/prototype.html)，用浏览器打开，保留默认五份示例文件，批量确认后核对书店差异。进入招行储蓄卡录入期末 490 元，按缺口提示补交中旬账单，再确认期初、查看当前余额。
 
 ![3 月对账单，490 元期末凭证反推 600 元期初，等待确认](reconciliation/statement.webp)
 
