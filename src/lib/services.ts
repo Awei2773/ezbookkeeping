@@ -8,6 +8,18 @@ import type {
 import type {
     VersionInfo
 } from '@/core/version.ts';
+import type {
+    ReconciliationBatchCreateResponse,
+    ReconciliationUploadRequest,
+    ReconciliationUploadResponse,
+    ReconciliationAnalyzeRequest,
+    ReconciliationAnalyzeResponse,
+    ReconciliationPreviewResponse,
+    ReconciliationCommitRequest,
+    ReconciliationCommand,
+    ReconciliationProgressRequest,
+    ReconciliationRetryRequest
+} from '@/models/reconciliation.ts';
 import {
     TransactionType
 } from '@/core/transaction.ts';
@@ -993,6 +1005,30 @@ export default {
     },
     getServerVersion: (): ApiResponsePromise<VersionInfo> => {
         return axios.get<ApiResponse<VersionInfo>>('v1/systems/version.json');
+    },
+    createReconciliationBatch: (): ApiResponsePromise<ReconciliationBatchCreateResponse> => {
+        return axios.post<ApiResponse<ReconciliationBatchCreateResponse>>('v1/reconciliation/batches/create.json', {});
+    },
+    uploadReconciliationFile: (req: ReconciliationUploadRequest): ApiResponsePromise<ReconciliationUploadResponse> => {
+        return axios.post<ApiResponse<ReconciliationUploadResponse>>('v1/reconciliation/batches/upload.json', req);
+    },
+    analyzeReconciliationBatch: (req: ReconciliationAnalyzeRequest): ApiResponsePromise<ReconciliationAnalyzeResponse> => {
+        return axios.post<ApiResponse<ReconciliationAnalyzeResponse>>('v1/reconciliation/batches/analyze.json', req);
+    },
+    getReconciliationPreview: (batchId: string, previewRev: number): ApiResponsePromise<ReconciliationPreviewResponse> => {
+        return axios.get<ApiResponse<ReconciliationPreviewResponse>>(`v1/reconciliation/batches/preview.json?batchId=${batchId}&previewRev=${previewRev}`);
+    },
+    commitReconciliationBatch: (req: ReconciliationCommitRequest): ApiResponsePromise<ReconciliationCommand> => {
+        return axios.post<ApiResponse<ReconciliationCommand>>('v1/reconciliation/batches/commit.json', req, {
+            timeout: DEFAULT_IMPORT_API_TIMEOUT
+        } as ApiRequestConfig);
+    },
+    getReconciliationProgress: (req: ReconciliationProgressRequest): ApiResponsePromise<ReconciliationCommand> => {
+        const params = req.requestId ? `requestId=${req.requestId}` : `commandId=${req.commandId}`;
+        return axios.get<ApiResponse<ReconciliationCommand>>(`v1/reconciliation/batches/progress.json?${params}`);
+    },
+    retryReconciliationBatch: (req: ReconciliationRetryRequest): ApiResponsePromise<ReconciliationCommand> => {
+        return axios.post<ApiResponse<ReconciliationCommand>>('v1/reconciliation/batches/retry.json', req);
     },
     cancelRequest: (cancelableUuid: string) => {
         cancelableRequests[cancelableUuid] = true;

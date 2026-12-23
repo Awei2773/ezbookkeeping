@@ -1,12 +1,12 @@
 # 多源流水导入与对账 · 会话交接
 
-2026-12-22 · Awei2773/ezbookkeeping · 分支 `feat/multi-source-reconciliation` · 原生代码及 S04 复跑基线 `a0dab1e`
+2026-12-23 · Awei2773/ezbookkeeping · 开发分支 `feat/multi-source-reconciliation-s05`（自 `feat/multi-source-reconciliation` 切出）· 交接基线 `8dda80a`
 
-**接手位置**　当前处于测试基础设施设计阶段。用户已确认 TD01–TD24。S04 已完成设计和隔离实验，TD25–TD32 仍待用户决策。本次归档不代表同意 S04 方案。尚未开始 S05、S06 或 Phase 0 正式开发。
+**接手位置**　设计全部确认（S01–S06、TD01–TD41）。Phase 0 部分完成：Docker 测试工具链（Go 1.27.3 + gcc/CGO 镜像）与 `scripts/test-reconciliation.sh doctor`、对账 OpenAPI 契约与生成的 TS 类型、mock 服务（`tests/mock/`：应用外壳只读接口 + 对账 API，内存态合成数据）、真实 App 的 mock 模式（`vite.config.mock.ts`）。演示链 P1→P2→P4 已在真实桌面页面跑通：交易列表工具栏「多源对账」→ 选择文件/载入示例账单 → 分析 → 四组预览 → 一次确认 → 原生交易列表回读。mock 与 app 均在 Docker（`mock`:8787、`app-mock`:5173；`docker compose -f docker-compose.test.yml up -d mock app-mock`）。vite 已由 8.3.5 降至 7.3.8（vite8 rolldown 在本机预构建死锁），mock 模式去掉 checker/PWA。P1 仍缺设计项：选期间/账户、模板/页数/错误位置、失败文件隔离与重传、按账户×月覆盖矩阵、跨月候选范围；来源识别按文件名，四源真实解析未做。P3/P5–P10、M7–M9 未做。宿主机不装 Go/Poppler。
 
 **下个会话可以直接使用的提示词**
 
-> 请先阅读 docs/specs/reconciliation/HANDOFF.md 并核对当前分支。用中文接续 ezBookkeeping 测试基础设施专项。先检查最新消息有没有明确确认 TD25–TD32。未确认时只简述 S04 的权衡和待决项，不重复前 24 项。确认后进入 S05，给出 TDD、双模式 E2E、CI 准入与覆盖率设计及推荐决策。沿用本分支和现有用例 ID，不使用私有账单，不把隔离探针当正式实现。经评审后再做 S06 与 Phase 0。
+> 请先阅读 docs/specs/reconciliation/HANDOFF.md 并核对当前分支。用中文接续 ezBookkeeping 多源对账项目。设计已全部确认（S01–S06、TD01–TD41）。已有真实 App mock 模式演示（Docker：mock:8787、app-mock:5173）与 P1→P2→P4 链路；下一步按计划补全 P1（选期间/账户、模板/页数/错误位置、失败隔离重传、覆盖矩阵、跨月候选）或继续 P3/P5–P10，以及 Phase 0 剩余 M7–M9。沿用现有用例 ID，不用私有账单，隔离探针不当正式实现。
 
 ## 1　范围与验收终点
 
@@ -20,8 +20,9 @@ Linux 自托管的人民币个人账本。手工导入招行储蓄卡 PDF、招�
 | 4 | [一致性审查](review-v1.md) 列出验收范围差异、未实现项和写账前验证条件。结合 [S03](testing/S03-contract.md) 解读旧版[行为契约](contracts.md) |
 | 5 | [测试总体设计](testing/S01-overview.md)、[Mock 与数据集](testing/S02-mock.md)、[接口契约](testing/S03-contract.md)、[数据库故障注入](testing/S04-database.md) |
 | 6 | [33 项场景清单](testing/_probes/s02/cases.json) 及 [OpenAPI](testing/_probes/s03/reconciliation.openapi.yaml)。一期 T01–17、R01–09、V01–06 共 32 项，R10 后置。清单只描述预期，不代表已通过 |
+| 7 | [S05 测试分层/TDD/CI](testing/S05-ci-tdd.md)、[S06 执行计划](testing/S06-plan.md)：TD33–TD41 已定，A01–A06 里程碑与需求-测试矩阵 |
 
-**优先顺序**　已确认的后续决策优先于旧草案。TD20 采用每用户唯一的 `(uid, requestId)`，操作类型进入内容摘要。S03 覆盖 S02 中的简化重试，已知执行失败走 retry，新请求引用旧命令。响应未知时先查原请求。S04 仅为推荐设计。正式 API 还需核定错误码，禁止复用演示 990xxx。
+**优先顺序**　已确认的后续决策优先于旧草案。TD20 采用每用户唯一的 `(uid, requestId)`，操作类型进入内容摘要。S03 覆盖 S02 中的简化重试，已知执行失败走 retry，新请求引用旧命令。响应未知时先查原请求。S04 已确认（TD25–TD32）。正式 API 还需核定错误码，禁止复用演示 990xxx。
 
 ## 2　不能丢失的业务约束
 
@@ -38,10 +39,10 @@ Linux 自托管的人民币个人账本。手工导入招行储蓄卡 PDF、招�
 | S01 · TD01–10 | 已确认 | 隔离 Linux 开发、CI 回归、部署终验。MSW、OpenAPI、Vitest、Vue Test Utils、jsdom、Go testing、Testify、临时 SQLite、Playwright。核心资金逻辑严格 TDD |
 | S02 · TD11–16 | 已确认 | Node 与浏览器共用处理器，模拟模式独立端口，拒绝未声明 API，显式故障脚本。合成、私有脱敏、真实数据分层。固定独立预期与负向对照 |
 | S03 · TD17–24 | 已确认 | OpenAPI 3.1 生成 TS 类型，Go 手写 DTO。复用原生响应及交易查询。命令与事件结果分开。结构、业务语义、兼容性、负向对照进 CI |
-| S04 · TD25–32 | 待确认 | TD25 独立文件及只读回查，TD26 真实迁移，TD27 三类事务，TD28 三层防重，TD29 并发与 epoch，TD30 四类故障，TD31 一致性核验，TD32 按数据库引擎放行 |
-| S05 | 下一设计专项 | 接续编号 TD33。定义红绿重构证据、测试分层、Mock 与 Go 双模式、移动和桌面视口、PR 与夜间任务、覆盖率、报告、失败阻断和 AGENTS.md 建议 |
-| S06 | 待整合 | 校对需求至测试矩阵，按 A01 环境、A03 最小契约、A02 Mock、A04 数据库、A05 浏览器、A06 CI 拆计划。列出目标、依赖、文件、步骤、命令、验收和回退 |
-| Phase 0 | 未开始正式开发 | 先验证测试工具能拦截故意错误，再进入业务 TDD。没有正式对账 Vue、Go 路由、数据库迁移、Mock 启动脚本或新 CI 门禁 |
+| S04 · TD25–32 | 已确认 | TD25 独立文件及只读回查，TD26 真实迁移，TD27 三类事务，TD28 三层防重，TD29 并发与 epoch，TD30 四类故障，TD31 一致性核验，TD32 按数据库引擎放行 |
+| S05 · TD33–41 | 已确认 | 见 `testing/S05-ci-tdd.md`：红绿证据、四层边界、双模式 E2E、视口矩阵、PR/夜间任务、覆盖率、报告归档、失败阻断、AGENTS.md |
+| S06 | 已确认 | 见 `testing/S06-plan.md`：32 场景矩阵 + Phase 0 里程碑 M0–M9（目标、依赖、文件、步骤、命令、验收、回退） |
+| Phase 0 | 部分完成 | 工具链、doctor、契约+TS 类型、mock 服务、App mock 模式与 P1→P2→P4 演示已落地；P1 仍有设计差距；M7–M9 待续 |
 
 ## 4　复跑与证据
 
@@ -66,9 +67,23 @@ S04_RACE=1 bash "$p/s04/run.sh" "$root" 20
 | [S04](testing/_probes/s04/README.md) | 6 组探针 20 轮及单次 race 通过 | 创建和余额变动走原生 doCreateTransaction，命令、租约、业务身份及映射为 probe 表。真实调度、迁移、M09 和 M11 仍需开发 |
 | 原项目基线 | 此前 Vitest 14 文件 38,685 项通过。按 BUILD_PIPELINE=1 CHECK_3RD_API=0 跑 Go 有 41 包通过，pkg/cron 失败 | 沙箱枚举网卡被拒。未关闭外部汇率时另有 exchangerates 失败。需在普通 Linux runner 复验，不得宣称全仓通过 |
 
+### 多源对账演示（Docker）
+
+```bash
+docker compose -f docker-compose.test.yml up -d mock app-mock
+# mock: http://127.0.0.1:8787   app-mock: http://<宿主机IP>:5173/desktop.html
+```
+
+- 打开 `desktop.html`，任意用户名/密码登录（mock 不校验）。
+- 交易列表 →「多源对账」→ 选择文件（或「载入示例账单」）→ 分析 → 四组预览 →「确认入账 (N)」→ 列表回读合成交易。
+- 合成样本在 `testdata/reconciliation/`；mock 为内存态，重启 `mock` 容器即复位。
+- mock 不解析真实文件内容，按来源类型返回合成结果；来源类型按文件名推断。真实四源解析属 Phase 1。
+- 真实 App 以 mock 模式运行：`vite.config.mock.ts` 复用主配置，`/api` 与 `server_settings.js` 代理到 mock，放行 `.fan-family.fnos.net`，去掉 checker/PWA；vite 固定 7.x（8.3.5 rolldown 预构建会死锁）。
+
 ## 5　下一次交付的检查点
 
-1. 首先核对分支最新提交，不要从 main 重新分叉。不要将旧版探针重复当作待开发任务或把它直接当生产代码。
-2. S05 的覆盖率候选值为新增 Go 核心语句 90%、前端业务行 85%、分支 80%，尚未获确认。资金不变量逐项验收，不能用覆盖率代替。CI 真正阻止合并还取决于仓库必需检查设置。
-3. 设计 CI 时检查 build.sh、.github/workflows/build-non-main-branch.yml、vitest.config.ts。避免静默跳过测试。模拟启动先处理三个入口的 server_settings.js，再启动 MSW 与 Vue。真实模式禁止 worker 接管。
-4. 后续最小业务闭环优先 T13。组合消费第二分量失败后无半笔入账，重试后重登原生列表看见两笔出资。补做 T12、T14、V03、V04，再推进四源解析和端到端回读。部署数据库类型待核实。
+1. 首先核对分支最新提交（单个合并提交），不要从 main 重新分叉。不要将旧版探针重复当作待开发任务或把它直接当生产代码。
+2. P1 按 `pages.md` 补齐剩余项：选期间/账户；每份列模板/页数/错误位置；失败文件隔离与重传；按账户×月覆盖矩阵（缺失/部分/明确零流水/完整）；跨月候选范围。真实四源解析（PDF/XLSX/CSV）属 Phase 1，当前来源按文件名推断、结果为 mock 合成。
+3. 继续 Phase 0 剩余 M7–M9（Go 数据库夹具、Playwright 双模式、CI 门禁）与 P3/P5–P10 页面。资金不变量逐项验收，不能用覆盖率代替。S05 覆盖率候选值（Go 核心语句 90%、前端业务行 85%、分支 80%）尚待确认。部署数据库类型待核实。
+4. 演示/mock 见第 4 节；mock 为内存态，重启复位；vite 固定 7.x（8.3.5 rolldown 预构建死锁），mock 模式已移除 checker/PWA。CI 设计仍需检查 build.sh、.github/workflows/build-non-main-branch.yml、vitest.config.ts，避免静默跳过测试。
+5. 后续最小业务闭环优先 T13，再补 T12、T14、V03、V04，再推进四源解析和端到端回读。

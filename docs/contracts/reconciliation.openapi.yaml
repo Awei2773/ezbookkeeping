@@ -1,0 +1,521 @@
+openapi: 3.1.0
+info:
+  title: ezBookkeeping 多源对账 · 最小契约
+  version: 0.4.0
+  description: |
+    覆盖演示全流程的最小接口：创建批次、上传、分析、预览、提交、进度、重试，
+    以及一个原生交易只读投影。金额单位为分，时间为 Unix 秒，原生 ID 为十进制字符串。
+    新增请求拒绝未知字段，响应允许新增字段。写入命令返回 HTTP 200 表示已受理，
+    是否完成读 result.state。
+security:
+  - bearerAuth: []
+
+paths:
+  /api/v1/reconciliation/batches/create.json:
+    post:
+      operationId: createBatch
+      summary: 创建对账批次
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/BatchCreateReply' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/ServerError' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/BatchCreate' }
+
+  /api/v1/reconciliation/batches/upload.json:
+    post:
+      operationId: upload
+      summary: 上传一份来源文件（演示阶段用元数据描述文件，走 multipart 留待扩展）
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/UploadReply' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/ServerError' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Upload' }
+
+  /api/v1/reconciliation/batches/analyze.json:
+    post:
+      operationId: analyze
+      summary: 分析批次内的文件，产出批次版本
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/AnalyzeReply' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/ServerError' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Analyze' }
+
+  /api/v1/reconciliation/batches/preview.json:
+    get:
+      operationId: preview
+      summary: 按批次与版本读取预览事件，游标分页
+      parameters:
+        - name: batchId
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+        - name: previewRev
+          in: query
+          required: true
+          schema: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        - name: cursor
+          in: query
+          required: false
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PreviewReply' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /api/v1/reconciliation/batches/commit.json:
+    post:
+      operationId: commit
+      summary: 冻结选择并受理。局部过期通过逐项 stale 返回。
+      responses:
+        '200':
+          description: 成功，命令可能仍在执行
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandReply' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/ServerError' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Commit' }
+
+  /api/v1/reconciliation/batches/progress.json:
+    get:
+      operationId: progress
+      summary: 按 commandId 或 requestId 只读查询，恰好传一个
+      parameters:
+        - name: requestId
+          in: query
+          required: false
+          schema: { type: string, minLength: 1 }
+        - name: commandId
+          in: query
+          required: false
+          schema: { type: string, minLength: 1 }
+      x-exactly-one-query:
+        - requestId
+        - commandId
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandReply' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /api/v1/reconciliation/batches/retry.json:
+    post:
+      operationId: retry
+      summary: 引用原命令，用新请求号只重试失败事件
+      responses:
+        '200':
+          description: 成功，命令可能仍在执行
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/CommandReply' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/ServerError' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/Retry' }
+
+  /api/v1/transactions/get.json:
+    get:
+      operationId: nativeRead
+      summary: 复用原生交易详情，校验消费方使用的最小字段集
+      parameters:
+        - name: id
+          in: query
+          required: true
+          schema: { $ref: '#/components/schemas/TransactionId' }
+        - name: with_pictures
+          in: query
+          required: false
+          schema: { type: boolean }
+        - name: trim_account
+          in: query
+          required: false
+          schema: { type: boolean }
+        - name: trim_category
+          in: query
+          required: false
+          schema: { type: boolean }
+        - name: trim_tag
+          in: query
+          required: false
+          schema: { type: boolean }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/NativeReadProjectionReply' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+
+  responses:
+    BadRequest:
+      description: 请求无效或原生记录不存在
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Unauthorized:
+      description: 未授权
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Forbidden:
+      description: 权限不足
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    NotFound:
+      description: 资源不可见
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    Conflict:
+      description: 请求号冲突或选择无法恢复
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+    ServerError:
+      description: 服务异常
+      content:
+        application/json:
+          schema: { $ref: '#/components/schemas/Error' }
+
+  schemas:
+    TransactionId:
+      type: string
+      minLength: 1
+      pattern: '^[1-9][0-9]{0,18}$'
+
+    Error:
+      type: object
+      properties:
+        success: { type: boolean, const: false }
+        errorCode: { type: integer, minimum: 0 }
+        errorMessage: { type: string, minLength: 1 }
+        path: { type: string, minLength: 1 }
+        context: { type: object }
+      required: [success, errorCode, errorMessage, path]
+      additionalProperties: true
+
+    BatchCreate:
+      type: object
+      properties: {}
+      additionalProperties: false
+
+    BatchCreateResult:
+      type: object
+      properties:
+        batchId: { type: string, minLength: 1 }
+      required: [batchId]
+      additionalProperties: true
+
+    BatchCreateReply:
+      type: object
+      properties:
+        success: { type: boolean, const: true }
+        result: { $ref: '#/components/schemas/BatchCreateResult' }
+      required: [success, result]
+      additionalProperties: true
+
+    Upload:
+      type: object
+      properties:
+        batchId: { type: string, minLength: 1 }
+        fileId: { type: string, minLength: 1 }
+        kind:
+          type: string
+          enum: [savings, card, wechat, alipay]
+        name: { type: string }
+        size: { type: integer, minimum: 0 }
+      required: [batchId, fileId, kind]
+      additionalProperties: false
+
+    UploadResult:
+      type: object
+      properties:
+        batchId: { type: string, minLength: 1 }
+        fileId: { type: string, minLength: 1 }
+      required: [batchId, fileId]
+      additionalProperties: true
+
+    UploadReply:
+      type: object
+      properties:
+        success: { type: boolean, const: true }
+        result: { $ref: '#/components/schemas/UploadResult' }
+      required: [success, result]
+      additionalProperties: true
+
+    Analyze:
+      type: object
+      properties:
+        batchId: { type: string, minLength: 1 }
+        fileIds:
+          type: array
+          items: { type: string, minLength: 1 }
+          minItems: 1
+          uniqueItems: true
+      required: [batchId, fileIds]
+      additionalProperties: false
+
+    AnalyzeResult:
+      type: object
+      properties:
+        batchId: { type: string, minLength: 1 }
+        jobId: { type: string, minLength: 1 }
+        batchRev: { type: integer, minimum: 1, maximum: 9007199254740991 }
+      required: [batchId, jobId, batchRev]
+      additionalProperties: true
+
+    AnalyzeReply:
+      type: object
+      properties:
+        success: { type: boolean, const: true }
+        result: { $ref: '#/components/schemas/AnalyzeResult' }
+      required: [success, result]
+      additionalProperties: true
+
+    PreviewEvent:
+      type: object
+      properties:
+        eventId: { type: string, minLength: 1 }
+        group:
+          type: string
+          enum: [new, merge, question, ignore]
+        time: { type: integer, minimum: 0, maximum: 9007199254740991 }
+        source:
+          type: string
+          enum: [savings, card, wechat, alipay]
+        description: { type: string }
+        amount: { type: integer, minimum: -9007199254740991, maximum: 9007199254740991 }
+        accountId: { $ref: '#/components/schemas/TransactionId' }
+        categoryId: { $ref: '#/components/schemas/TransactionId' }
+        confidence: { type: integer, minimum: 0, maximum: 100 }
+        reason: { type: string }
+      required: [eventId, group, time, source, amount, accountId]
+      additionalProperties: true
+
+    PreviewEventCounts:
+      type: object
+      properties:
+        total: { type: integer, minimum: 0 }
+        new: { type: integer, minimum: 0 }
+        merge: { type: integer, minimum: 0 }
+        question: { type: integer, minimum: 0 }
+        ignore: { type: integer, minimum: 0 }
+      required: [total, new, merge, question, ignore]
+      additionalProperties: true
+
+    PreviewFile:
+      type: object
+      properties:
+        fileId: { type: string, minLength: 1 }
+        name: { type: string }
+        kind:
+          type: string
+          enum: [savings, card, wechat, alipay]
+        range: { type: string }
+        count: { type: integer, minimum: 0 }
+        total: { type: string }
+        status:
+          type: string
+          enum: [ok, error]
+        error: { type: string }
+      required: [fileId, kind, status]
+      additionalProperties: true
+
+    PreviewResult:
+      type: object
+      properties:
+        batchId: { type: string, minLength: 1 }
+        previewRev: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        sourceCount: { type: integer, minimum: 0 }
+        counts: { $ref: '#/components/schemas/PreviewEventCounts' }
+        files:
+          type: array
+          items: { $ref: '#/components/schemas/PreviewFile' }
+        events:
+          type: array
+          items: { $ref: '#/components/schemas/PreviewEvent' }
+        nextCursor: { type: string }
+      required: [batchId, previewRev, sourceCount, counts, files, events]
+      additionalProperties: true
+
+    PreviewReply:
+      type: object
+      properties:
+        success: { type: boolean, const: true }
+        result: { $ref: '#/components/schemas/PreviewResult' }
+      required: [success, result]
+      additionalProperties: true
+
+    Commit:
+      type: object
+      properties:
+        requestId: { type: string, minLength: 1 }
+        batchId: { type: string, minLength: 1 }
+        previewRev: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        eventIds:
+          type: array
+          items: { type: string, minLength: 1 }
+          minItems: 1
+          uniqueItems: true
+      required: [requestId, batchId, previewRev, eventIds]
+      additionalProperties: false
+
+    Retry:
+      type: object
+      properties:
+        requestId: { type: string, minLength: 1 }
+        commandId: { type: string, minLength: 1 }
+        eventIds:
+          type: array
+          items: { type: string, minLength: 1 }
+          minItems: 1
+          uniqueItems: true
+      required: [requestId, commandId, eventIds]
+      additionalProperties: false
+
+    Item:
+      type: object
+      properties:
+        eventId: { type: string, minLength: 1 }
+        state:
+          type: string
+          enum: [queued, running, waiting, failed, stale, stopped, succeeded]
+        reused: { type: boolean }
+        transactionIds:
+          type: array
+          items: { $ref: '#/components/schemas/TransactionId' }
+          uniqueItems: true
+        reason: { type: string }
+      required: [eventId, state, reused, transactionIds]
+      additionalProperties: true
+
+    Counts:
+      type: object
+      properties:
+        total: { type: integer, minimum: 0 }
+        queued: { type: integer, minimum: 0 }
+        running: { type: integer, minimum: 0 }
+        waiting: { type: integer, minimum: 0 }
+        failed: { type: integer, minimum: 0 }
+        stale: { type: integer, minimum: 0 }
+        stopped: { type: integer, minimum: 0 }
+        succeeded: { type: integer, minimum: 0 }
+      required: [total, queued, running, waiting, failed, stale, stopped, succeeded]
+      additionalProperties: true
+
+    Command:
+      type: object
+      properties:
+        commandId: { type: string, minLength: 1 }
+        requestId: { type: string, minLength: 1 }
+        batchId: { type: string, minLength: 1 }
+        state:
+          type: string
+          enum: [queued, running, partial, completed, stopped]
+        counts: { $ref: '#/components/schemas/Counts' }
+        items:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/Item' }
+      required: [commandId, requestId, batchId, state, counts, items]
+      additionalProperties: true
+
+    CommandReply:
+      type: object
+      properties:
+        success: { type: boolean, const: true }
+        result: { $ref: '#/components/schemas/Command' }
+      required: [success, result]
+      additionalProperties: true
+
+    NativeReadProjection:
+      type: object
+      properties:
+        id: { $ref: '#/components/schemas/TransactionId' }
+        type: { type: integer, enum: [1, 2, 3, 4] }
+        sourceAccountId: { $ref: '#/components/schemas/TransactionId' }
+        sourceAmount: { type: integer, minimum: -9007199254740991, maximum: 9007199254740991 }
+        time: { type: integer, minimum: 0 }
+        categoryId:
+          type: string
+          minLength: 1
+          pattern: '^[0-9]+$'
+      required: [id, type, sourceAccountId, sourceAmount, time, categoryId]
+      additionalProperties: true
+
+    NativeReadProjectionReply:
+      type: object
+      properties:
+        success: { type: boolean, const: true }
+        result: { $ref: '#/components/schemas/NativeReadProjection' }
+      required: [success, result]
+      additionalProperties: true

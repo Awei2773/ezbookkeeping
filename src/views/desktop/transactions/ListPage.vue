@@ -83,6 +83,11 @@
                                     </v-menu>
                                 </v-btn>
                                 <v-btn class="ms-3" color="default" variant="outlined"
+                                       :disabled="loading" @click="openReconciliationImport"
+                                       v-if="isDataImportingEnabled()">
+                                    {{ tt('Multi-source Reconciliation') }}
+                                </v-btn>
+                                <v-btn class="ms-3" color="default" variant="outlined"
                                        :disabled="loading" @click="importTransaction"
                                        v-if="isDataImportingEnabled()">
                                     {{ tt('Import') }}
@@ -704,6 +709,7 @@
     <batch-add-dialog ref="batchAddDialog" />
     <a-i-image-recognition-dialog ref="aiImageRecognitionDialog" />
     <import-dialog ref="importDialog" />
+    <reconciliation-import-dialog ref="reconciliationImportDialog" />
 
     <account-filter-settings-dialog type="transactionListCurrent"
                                     v-model:show="showFilterAccountDialog"
@@ -726,6 +732,7 @@ import EditDialog from './list/dialogs/EditDialog.vue';
 import BatchAddDialog from './list/dialogs/BatchAddDialog.vue';
 import AIImageRecognitionDialog from './list/dialogs/AIImageRecognitionDialog.vue';
 import ImportDialog from './import/ImportDialog.vue';
+import ReconciliationImportDialog from './import/ReconciliationImportDialog.vue';
 import AccountFilterSettingsDialog from '@/views/desktop/common/dialogs/AccountFilterSettingsDialog.vue';
 import CategoryFilterSettingsDialog from '@/views/desktop/common/dialogs/CategoryFilterSettingsDialog.vue';
 import TransactionTagFilterSettingsDialog from '@/views/desktop/common/dialogs/TransactionTagFilterSettingsDialog.vue';
@@ -853,6 +860,7 @@ type EditDialogType = InstanceType<typeof EditDialog>;
 type BatchAddDialogType = InstanceType<typeof BatchAddDialog>;
 type AIImageRecognitionDialogType = InstanceType<typeof AIImageRecognitionDialog>;
 type ImportDialogType = InstanceType<typeof ImportDialog>;
+type ReconciliationImportDialogType = InstanceType<typeof ReconciliationImportDialog>;
 
 const router = useRouter();
 const theme = useTheme();
@@ -943,6 +951,7 @@ const editDialog = useTemplateRef<EditDialogType>('editDialog');
 const batchAddDialog = useTemplateRef<BatchAddDialogType>('batchAddDialog');
 const aiImageRecognitionDialog = useTemplateRef<AIImageRecognitionDialogType>('aiImageRecognitionDialog');
 const importDialog = useTemplateRef<ImportDialogType>('importDialog');
+const reconciliationImportDialog = useTemplateRef<ReconciliationImportDialogType>('reconciliationImportDialog');
 
 const activeTab = ref<string>('transactionPage');
 const currentPage = ref<number>(1);
@@ -1736,6 +1745,16 @@ function addByRecognizingImage(): void {
 
 function importTransaction(): void {
     importDialog.value?.open().then(() => {
+        reload(false, false);
+    }).catch(error => {
+        if (error) {
+            desktopPageStore.addErrorToast(error);
+        }
+    });
+}
+
+function openReconciliationImport(): void {
+    reconciliationImportDialog.value?.open().then(() => {
         reload(false, false);
     }).catch(error => {
         if (error) {
