@@ -335,6 +335,7 @@
                 <f7-actions-button :class="{ 'disabled': loading || updatingLastReconciledTime }" @click="addTransaction()">{{ tt('Add Transaction') }}</f7-actions-button>
                 <f7-actions-button :class="{ 'disabled': loading || updatingLastReconciledTime }" @click="updateClosingBalance(undefined)" v-if="canUpdateAccountCloseBalance">{{ tt('Update Closing Balance') }}</f7-actions-button>
                 <f7-actions-button :class="{ 'disabled': loading || updatingLastReconciledTime }" @click="updateLastReconciledTime()" v-if="newLastReconciledTime">{{ tt('Mark as Reconciled') }}</f7-actions-button>
+                <f7-actions-button close @click="checkBalance" v-if="accountId && validQuery">{{ tt('Check Balance') }}</f7-actions-button>
             </f7-actions-group>
             <f7-actions-group>
                 <f7-actions-button :class="{ 'disabled': loading || updatingLastReconciledTime }" @click="reload(true)">{{ tt('Refresh') }}</f7-actions-button>
@@ -667,6 +668,10 @@ function reload(force: boolean): void {
 
 function addTransaction(): void {
     props.f7router.navigate(`/transaction/add?accountId=${accountId.value}`);
+}
+
+function checkBalance(): void {
+    props.f7router.navigate(`/reconciliation/statement?accountId=${accountId.value}`);
 }
 
 function duplicateTransaction(transaction: TransactionReconciliationStatementResponseItemWithInfo): void {

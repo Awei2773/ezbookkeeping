@@ -1,0 +1,57 @@
+# 测试/开发专用 compose，不用于生产部署。
+# 宿主机零安装：Go、Node、Mock 服务全部在容器内运行。
+# 用法：
+#   docker compose -f docker-compose.test.yml run --rm go <command>     # Go 编译/测试
+#   docker compose -f docker-compose.test.yml run --rm node <command>   # npm/vitest
+#   docker compose -f docker-compose.test.yml up -d mock                # 启动 Mock 服务
+services:
+  go:
+    image: ezbookkeeping-test-go:local
+    build:
+      context: .
+      dockerfile: docker/Dockerfile.test-go
+    working_dir: /src
+    volumes:
+      - ./:/src
+      - gomod:/go/pkg/mod
+    command: ["tail", "-f", "/dev/null"]
+
+  node:
+    image: node:26.13.0-alpine3.24
+    working_dir: /src
+    volumes:
+      - ./:/src
+      - node_modules:/src/node_modules
+    command: ["tail", "-f", "/dev/null"]
+
+  # Mock 服务：node + msw 处理器，暴露对账 API，供前端与演示连接。
+  mock:
+    image: node:26.13.0-alpine3.24
+    working_dir: /src
+    volumes:
+      - ./:/src
+      - node_modules:/src/node_modules
+    environment:
+      MOCK_PORT: "8787"
+    command: ["node", "tests/mock/server.mjs"]
+    ports:
+      - "8787:8787"
+
+  # 真实 App 的 mock 模式：运行主应用（desktop.html），/api 转发到 mock 服务。
+  app-mock:
+    image: node:26.13.0-alpine3.24
+    working_dir: /src
+    volumes:
+      - ./:/src
+      - node_modules:/src/node_modules
+    environment:
+      MOCK_API_TARGET: "http://mock:8787"
+    command: ["npx", "vite", "--config", "vite.config.mock.ts"]
+    ports:
+      - "5173:5173"
+    depends_on:
+      - mock
+
+volumes:
+  gomod:
+  node_modules:

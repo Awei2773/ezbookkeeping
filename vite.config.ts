@@ -217,7 +217,7 @@ export default defineConfig(() => {
             plugins: () => [
                 minifyWorkerWithTerser()
             ],
-            rolldownOptions: {
+            rollupOptions: {
                 output: {
                     chunkFileNames: 'js/[name]-[hash].js',
                     entryFileNames: chunkInfo => {
@@ -244,7 +244,7 @@ export default defineConfig(() => {
             sourcemap: false,
             assetsInlineLimit: 0,
             emptyOutDir: true,
-            rolldownOptions: {
+            rollupOptions: {
                 input: {
                     index: resolve(SRC_DIR, 'index.html'),
                     desktop: resolve(SRC_DIR, 'desktop.html'),
@@ -272,9 +272,8 @@ export default defineConfig(() => {
                     },
                     chunkFileNames: 'js/[name]-[hash].js',
                     entryFileNames: 'js/[name]-[hash].js',
-                    codeSplitting: {
-                        includeDependenciesRecursively: false,
-                        groups: [
+                    manualChunks: (id: string) => {
+                        const groups: { name: string; test: RegExp | ((id: string) => boolean) }[] = [
                             {
                                 name:  'leaflet',
                                 test: /[\\/]node_modules[\\/]leaflet[\\/]/i
@@ -305,7 +304,7 @@ export default defineConfig(() => {
                             },
                             {
                                 name:  'vendor-desktop',
-                                test: id => {
+                                test: (id: string) => {
                                     if (/[\\/]node_modules[\\/](vuetify|vue-router|vue3-perfect-scrollbar|perfect-scrollbar|vuedraggable|sortablejs|@mdi.*)[\\/]/i.test(id)) {
                                         return true;
                                     } else if (/[\\/]node_modules[\\/]vue-echarts[\\/]/i.test(id)) {
@@ -323,23 +322,31 @@ export default defineConfig(() => {
                             },
                             {
                                 name:  'common',
-                                test: id => {
+                                test: (id: string) => {
                                     if (/[\\/]src[\\/](core|consts|models|stores)[\\/]/i.test(id)) {
                                         return true;
-                                    } else if (/[\\/]src[\\/]lib[\\/](map[\\/]|ui[\\/]common|calendar[\\/]|[a-zA-Z0-9-_]+\.(js|ts))/i.test(id)) {
+                                    } else if (/[\\/]src[\\/]lib[\\/](map[\\/]|ui[\\/]common|calendar[\\/]|[a-zA-Z0-9-_]+\\.(js|ts))/i.test(id)) {
                                         return true;
                                     } else if (/[\\/]src[\\/]components[\\/](base|common)[\\/]/i.test(id)) {
                                         return true;
                                     } else if (/[\\/]src[\\/]views[\\/]base[\\/]/i.test(id)) {
                                         return true;
-                                    } else if (/[\\/]src[\\/]locales[\\/](helpers|index)\.(js|ts)/i.test(id)) {
+                                    } else if (/[\\/]src[\\/]locales[\\/](helpers|index)\\.(js|ts)/i.test(id)) {
                                         return true;
                                     } else {
                                         return false;
                                     }
                                 }
                             }
-                        ]
+                        ];
+
+                        for (const group of groups) {
+                            const matched = group.test instanceof RegExp ? group.test.test(id) : group.test(id);
+                            if (matched) {
+                                return group.name;
+                            }
+                        }
+                        return undefined;
                     }
                 },
                 treeshake: false

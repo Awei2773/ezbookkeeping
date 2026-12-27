@@ -1,12 +1,22 @@
 # 多源流水导入与对账 · 会话交接
 
-2026-12-22 · Awei2773/ezbookkeeping · 分支 `feat/multi-source-reconciliation` · 原生代码及 S04 复跑基线 `a0dab1e`
+2026-12-28 · Awei2773/ezbookkeeping · 开发分支 `feat/multi-source-reconciliation-s05`（自 `feat/multi-source-reconciliation` 切出）· 交接基线 `8dda80a`
 
-**接手位置**　当前处于测试基础设施设计阶段。用户已确认 TD01–TD24。S04 已完成设计和隔离实验，TD25–TD32 仍待用户决策。本次归档不代表同意 S04 方案。尚未开始 S05、S06 或 Phase 0 正式开发。
+**接手位置**　设计全部确认（S01–S06、TD01–TD41）。Phase 0 部分完成：Docker 测试工具链（Go 1.27.3 + gcc/CGO 镜像）与 `scripts/test-reconciliation.sh doctor`、对账 OpenAPI 契约与生成的 TS 类型、mock 服务（`tests/mock/`：应用外壳只读接口 + 对账 API，内存态合成数据）、真实 App 的 mock 模式（`vite.config.mock.ts`）。桌面 `/reconciliation` 工作台覆盖 P1–P10：概览、交易、导入、预览、结果、待核、账户、对账单（期末凭证/期初/差异/历史）、覆盖、统计、批次撤销、投资、绑定与规则；本轮已完成：
+
+- 桌面导入改为**真实任意文件上传**：批次创建 → multipart 上传 → 分析 → 预览 → 提交；失败文件隔离并支持重传；mock 不读文件内容，从项目内 `tests/mock/reconciliation-demo.json` 按来源类型回显示例解析/预览结果，仅文件名含“缺页/不完整”时模拟失败。
+- 导入不再要求先选月份：上传页只保留账户范围和文件；预览页文件明细中的「流水范围」是解析得到的起止日期，可直接修改，并随 `commit.fileRanges` 提交。预览页不再新增「识别期间」或「覆盖确认」模块。
+- 移除工作台以及原交易列表中的「示例文件」「载入示例账单」「填入示例」「重置演示账本」「模拟组合支付失败」「模拟已有期初」等 mock 专用入口；原 P1/P2 对话框已删除。交易列表保留原有「导入」按钮，不再显示新增的「对账工作台」按钮；多源对账从顶栏天平图标进入 `/reconciliation`。
+- 工作台 P1–P10 全部改走正式接口（按页面拆分的只读模型 + 领域操作接口），前端不再调用 `workspace.json`、`workspace/preview.json`、`workspace/action.json`；接口清单见 [工作台接口契约](workbench-api.md)。mock 提交后同时投影到原生交易/账户/对账单接口，供原生页面回读。
+- 新增手机端 mock 页面：从手机首页「对账工作台」进入 `/reconciliation`，首期覆盖总览、交易、待核（金额差异/待处理/待分类）和账户余额确认；现有账户对账单页“更多”菜单新增「核对余额」入口。手机端不做文件导入（与已确认首期范围一致）。
+- 工作台期间默认使用 mock 启动时的自然月（本轮为当前月），页面日期与覆盖天数动态计算；mock 重启复位。
+- `vite.config.ts` 已完成 Vite 7 配置迁移（`rollupOptions` + `manualChunks`），`vue-tsc --noEmit` 通过。
+
+仍未完成：Go 正式对账接口/持久化（P1–P10 接口目前只在 mock 实现）、真实四源解析、Phase 0 M7–M9，以及原生分类统计/趋势/资产曲线接口（首页本月收支、原生交易、账户、对账单已可回读）。宿主机不装 Go/Poppler。
 
 **下个会话可以直接使用的提示词**
 
-> 请先阅读 docs/specs/reconciliation/HANDOFF.md 并核对当前分支。用中文接续 ezBookkeeping 测试基础设施专项。先检查最新消息有没有明确确认 TD25–TD32。未确认时只简述 S04 的权衡和待决项，不重复前 24 项。确认后进入 S05，给出 TDD、双模式 E2E、CI 准入与覆盖率设计及推荐决策。沿用本分支和现有用例 ID，不使用私有账单，不把隔离探针当正式实现。经评审后再做 S06 与 Phase 0。
+> 请先阅读 docs/specs/reconciliation/HANDOFF.md 并核对当前分支。用中文接续 ezBookkeeping 多源对账项目。设计已全部确认（S01–S06、TD01–TD41）。已有真实 App mock 模式演示（Docker：mock:8787、app-mock:5173）；桌面与手机端对账页面均走正式接口（见 docs/specs/reconciliation/workbench-api.md），导入为任意本地文件 multipart 上传，mock 生成示例解析效果。下一步：补 Phase 0 剩余 M7–M9，按 business TDD 落地 Go 正式接口/持久化与四源解析，或接入原生统计汇总。沿用现有用例 ID，不用私有账单，隔离探针不当正式实现。
 
 ## 1　范围与验收终点
 
@@ -20,8 +30,9 @@ Linux 自托管的人民币个人账本。手工导入招行储蓄卡 PDF、招�
 | 4 | [一致性审查](review-v1.md) 列出验收范围差异、未实现项和写账前验证条件。结合 [S03](testing/S03-contract.md) 解读旧版[行为契约](contracts.md) |
 | 5 | [测试总体设计](testing/S01-overview.md)、[Mock 与数据集](testing/S02-mock.md)、[接口契约](testing/S03-contract.md)、[数据库故障注入](testing/S04-database.md) |
 | 6 | [33 项场景清单](testing/_probes/s02/cases.json) 及 [OpenAPI](testing/_probes/s03/reconciliation.openapi.yaml)。一期 T01–17、R01–09、V01–06 共 32 项，R10 后置。清单只描述预期，不代表已通过 |
+| 7 | [S05 测试分层/TDD/CI](testing/S05-ci-tdd.md)、[S06 执行计划](testing/S06-plan.md)：TD33–TD41 已定，A01–A06 里程碑与需求-测试矩阵 |
 
-**优先顺序**　已确认的后续决策优先于旧草案。TD20 采用每用户唯一的 `(uid, requestId)`，操作类型进入内容摘要。S03 覆盖 S02 中的简化重试，已知执行失败走 retry，新请求引用旧命令。响应未知时先查原请求。S04 仅为推荐设计。正式 API 还需核定错误码，禁止复用演示 990xxx。
+**优先顺序**　已确认的后续决策优先于旧草案。TD20 采用每用户唯一的 `(uid, requestId)`，操作类型进入内容摘要。S03 覆盖 S02 中的简化重试，已知执行失败走 retry，新请求引用旧命令。响应未知时先查原请求。S04 已确认（TD25–TD32）。正式 API 还需核定错误码，禁止复用演示 990xxx。
 
 ## 2　不能丢失的业务约束
 
@@ -38,10 +49,10 @@ Linux 自托管的人民币个人账本。手工导入招行储蓄卡 PDF、招�
 | S01 · TD01–10 | 已确认 | 隔离 Linux 开发、CI 回归、部署终验。MSW、OpenAPI、Vitest、Vue Test Utils、jsdom、Go testing、Testify、临时 SQLite、Playwright。核心资金逻辑严格 TDD |
 | S02 · TD11–16 | 已确认 | Node 与浏览器共用处理器，模拟模式独立端口，拒绝未声明 API，显式故障脚本。合成、私有脱敏、真实数据分层。固定独立预期与负向对照 |
 | S03 · TD17–24 | 已确认 | OpenAPI 3.1 生成 TS 类型，Go 手写 DTO。复用原生响应及交易查询。命令与事件结果分开。结构、业务语义、兼容性、负向对照进 CI |
-| S04 · TD25–32 | 待确认 | TD25 独立文件及只读回查，TD26 真实迁移，TD27 三类事务，TD28 三层防重，TD29 并发与 epoch，TD30 四类故障，TD31 一致性核验，TD32 按数据库引擎放行 |
-| S05 | 下一设计专项 | 接续编号 TD33。定义红绿重构证据、测试分层、Mock 与 Go 双模式、移动和桌面视口、PR 与夜间任务、覆盖率、报告、失败阻断和 AGENTS.md 建议 |
-| S06 | 待整合 | 校对需求至测试矩阵，按 A01 环境、A03 最小契约、A02 Mock、A04 数据库、A05 浏览器、A06 CI 拆计划。列出目标、依赖、文件、步骤、命令、验收和回退 |
-| Phase 0 | 未开始正式开发 | 先验证测试工具能拦截故意错误，再进入业务 TDD。没有正式对账 Vue、Go 路由、数据库迁移、Mock 启动脚本或新 CI 门禁 |
+| S04 · TD25–32 | 已确认 | TD25 独立文件及只读回查，TD26 真实迁移，TD27 三类事务，TD28 三层防重，TD29 并发与 epoch，TD30 四类故障，TD31 一致性核验，TD32 按数据库引擎放行 |
+| S05 · TD33–41 | 已确认 | 见 `testing/S05-ci-tdd.md`：红绿证据、四层边界、双模式 E2E、视口矩阵、PR/夜间任务、覆盖率、报告归档、失败阻断、AGENTS.md |
+| S06 | 已确认 | 见 `testing/S06-plan.md`：32 场景矩阵 + Phase 0 里程碑 M0–M9（目标、依赖、文件、步骤、命令、验收、回退） |
+| Phase 0 | 部分完成 | 工具链、doctor、契约+TS 类型、mock 服务、App mock 模式、桌面/手机对账 mock 页面已落地；正式 Go 后端与 M7–M9 待续 |
 
 ## 4　复跑与证据
 
@@ -65,10 +76,27 @@ S04_RACE=1 bash "$p/s04/run.sh" "$root" 20
 | [S03](testing/_probes/s03/README.md) | MSW 和 Go 各 16 次请求、7 类错误检出，响应一致 | 独立测试替身，未接入 Gin 或真实认证 |
 | [S04](testing/_probes/s04/README.md) | 6 组探针 20 轮及单次 race 通过 | 创建和余额变动走原生 doCreateTransaction，命令、租约、业务身份及映射为 probe 表。真实调度、迁移、M09 和 M11 仍需开发 |
 | 原项目基线 | 此前 Vitest 14 文件 38,685 项通过。按 BUILD_PIPELINE=1 CHECK_3RD_API=0 跑 Go 有 41 包通过，pkg/cron 失败 | 沙箱枚举网卡被拒。未关闭外部汇率时另有 exchangerates 失败。需在普通 Linux runner 复验，不得宣称全仓通过 |
+| 本轮对账改动 | `npx vitest run`：16 文件、38,717 项通过；`NODE_OPTIONS=--max-old-space-size=3584 npx vue-tsc --noEmit`：通过；无头 Chromium 桌面端：上传页无年月选择、任意图像文件按 `tests/mock/reconciliation-demo.json` 回显、预览页 12 个可编辑流水范围输入、修改范围随 `commit.fileRanges` 提交、交易列表仅保留原「导入」按钮且原导入对话框可正常打开 | 仅验证 mock 模式；尚未运行 Go 测试与真实四源解析；跨年流水范围来自 mock JSON，真实事件仍为既有样例 |
+
+### 多源对账演示（Docker）
+
+```bash
+docker compose -f docker-compose.test.yml up -d mock app-mock
+# mock: http://127.0.0.1:8787   app-mock: http://<宿主机IP>:5173/desktop.html
+```
+
+- 打开 `desktop.html`，任意用户名/密码登录（mock 不校验）。顶栏天平图标进入 `/reconciliation`；交易列表的「导入」保持原单文件导入行为不变。
+- 多源导入：选择账户，然后从本机选择任意文件（真实 `<input type=file>` 或拖放），点「解析文件」→ 预览（文件解析表、可编辑流水范围、失败文件隔离/重传、四组事件）→「确认入账 (N)」→ 结果页。mock 不读取文件内容，从项目内 `tests/mock/reconciliation-demo.json` 任意文件按来源类型（储蓄卡/信用卡/微信/支付宝）依次占用示例角色并回显解析结果；三份储蓄卡文件 + 微信 + 支付宝 + 信用卡可演示完整覆盖与「期初 600 → 凭证 490 → 当前 460」链路。文件名含“缺页”或“不完整”会模拟解析失败并可重传。mock 通过 `server_settings.js` 的 `m:1` 启用轻量上传（同名 1 字节占位文件），真实后端不返回该标志，前端上传原始文件。
+- 工作台其余页面：待核中心（金额差异/待处理/待分类）、账户余额与对账单（期末凭证、期初预览与确认、差异、历史）、覆盖、统计、导入批次（撤销预览/受保护项/重开）、投资管理、账户绑定与规则。手机端打开 `mobile.html`，从首页「对账工作台」进入同一套 mock 接口，首期支持查看、裁决和余额确认；账户对账单页“更多”菜单有「核对余额」。
+- 旧示例入口、演示账本重置按钮、模拟失败开关均已移除；mock 初始只有 5 个账户和 2 条手工记录，重置请重启 mock 容器。
+- 合成样本在 `testdata/reconciliation/`；mock 为内存态，重启 `mock` 容器即复位。
+- mock 不解析真实文件内容，按来源类型返回合成结果；来源类型由上传时的选择决定，未选择时按文件名/扩展名推断。真实四源解析属 Phase 1。
+- 真实 App 以 mock 模式运行：`vite.config.mock.ts` 复用主配置，`/api` 与 `server_settings.js` 代理到 mock，放行 `.fan-family.fnos.net`，去掉 checker/PWA；vite 固定 7.x（8.3.5 rolldown 预构建会死锁）。
 
 ## 5　下一次交付的检查点
 
-1. 首先核对分支最新提交，不要从 main 重新分叉。不要将旧版探针重复当作待开发任务或把它直接当生产代码。
-2. S05 的覆盖率候选值为新增 Go 核心语句 90%、前端业务行 85%、分支 80%，尚未获确认。资金不变量逐项验收，不能用覆盖率代替。CI 真正阻止合并还取决于仓库必需检查设置。
-3. 设计 CI 时检查 build.sh、.github/workflows/build-non-main-branch.yml、vitest.config.ts。避免静默跳过测试。模拟启动先处理三个入口的 server_settings.js，再启动 MSW 与 Vue。真实模式禁止 worker 接管。
-4. 后续最小业务闭环优先 T13。组合消费第二分量失败后无半笔入账，重试后重登原生列表看见两笔出资。补做 T12、T14、V03、V04，再推进四源解析和端到端回读。部署数据库类型待核实。
+1. 首先核对分支最新提交（单个合并提交），不要从 main 重新分叉。不要将旧版探针重复当作待开发任务或把它直接当生产代码。
+2. 对账页面已按 `pages.md` 覆盖 P1–P10，接口按 [workbench-api.md](workbench-api.md) 执行；桌面与手机端都走同一批接口。真实四源解析（PDF/XLSX/CSV）属 Phase 1，当前结果仍为 mock 合成。
+3. 继续 Phase 0 剩余 M7–M9（Go 数据库夹具、Playwright 双模式、CI 门禁），按 workbench-api 落地 Go 正式接口与 Gin/SQLite 持久化。资金不变量逐项验收，不能用覆盖率代替。S05 覆盖率候选值（Go 核心语句 90%、前端业务行 85%、分支 80%）尚待确认。部署数据库类型待核实。
+4. 演示/mock 见第 4 节；mock 为内存态，重启复位；vite 固定 7.x（8.3.5 rolldown 预构建死锁），mock 模式已移除 checker/PWA。CI 设计仍需检查 build.sh、.github/workflows/build-non-main-branch.yml、vitest.config.ts，避免静默跳过测试。
+5. 后续最小业务闭环优先 T13，再补 T12、T14、V03、V04，再推进四源解析和端到端回读。

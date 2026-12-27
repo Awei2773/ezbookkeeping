@@ -1,0 +1,15 @@
+# 测试/开发用 Go 镜像：在官方 1.27.3 基础上固化 CGO 编译依赖，避免每次容器都 apk add。
+FROM golang:1.27.3-alpine3.24
+# 官方 Alpine 源在国内不稳定，切到清华大学镜像
+RUN sed -i 's#dl-cdn.alpinelinux.org#mirrors.tuna.tsinghua.edu.cn#g' /etc/apk/repositories \
+    && apk add --no-cache git gcc g++ libc-dev
+# 容器以 root 挂载宿主仓库（uid 1000），git 视为可疑所有权；声明安全目录并关闭 VCS 打标
+RUN git config --global --add safe.directory '*' \
+    && git config --global user.name ezbookkeeping-ci \
+    && git config --global user.email ci@localhost
+WORKDIR /src
+ENV CGO_ENABLED=1 \
+    GOFLAGS=-mod=mod\ -buildvcs=false \
+    GOPROXY=https://goproxy.cn,direct \
+    BUILD_PIPELINE=1 \
+    CHECK_3RD_API=0

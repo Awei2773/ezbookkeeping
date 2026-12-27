@@ -243,6 +243,12 @@
                                                             </v-menu>
                                                         </v-btn>
                                                         <v-btn class="ms-1" density="comfortable" color="default" variant="text"
+                                                               :disabled="loading" :prepend-icon="mdiScaleBalance"
+                                                               @click="openBalanceCheck(element.getAccountOrSubAccount(activeSubAccount[element.id]))"
+                                                               v-if="element.type === AccountType.SingleAccount.type || element.getSubAccount(activeSubAccount[element.id])">
+                                                            {{ tt('Check Balance') }}
+                                                        </v-btn>
+                                                        <v-btn class="ms-1" density="comfortable" color="default" variant="text"
                                                                :class="{ 'd-none': loading, 'hover-display': !loading }"
                                                                :disabled="loading"
                                                                :prepend-icon="element.isAccountOrSubAccountHidden(activeSubAccount[element.id]) ? mdiEyeOutline : mdiEyeOffOutline"
@@ -344,6 +350,7 @@ import ClearAllTransactionsDialog from '@/views/desktop/accounts/list/dialogs/Cl
 import AccountFilterSettingsDialog from '@/views/desktop/common/dialogs/AccountFilterSettingsDialog.vue';
 
 import { ref, computed, useTemplateRef, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import { useDisplay } from 'vuetify';
 
 import { useI18n } from '@/locales/helpers.ts';
@@ -383,7 +390,8 @@ import {
     mdiListBoxOutline,
     mdiInvoiceListOutline,
     mdiDrag,
-    mdiDotsVertical
+    mdiDotsVertical,
+    mdiScaleBalance
 } from '@mdi/js';
 
 type ConfirmDialogType = InstanceType<typeof ConfirmDialog>;
@@ -393,6 +401,7 @@ type MoveAllTransactionsDialogType = InstanceType<typeof MoveAllTransactionsDial
 type ClearAllTransactionsDialogType = InstanceType<typeof ClearAllTransactionsDialog>;
 
 const { lgAndUp } = useDisplay();
+const router = useRouter();
 
 const { tt, getAllDateRanges, getCurrencyName, joinMultiText } = useI18n();
 
@@ -558,6 +567,11 @@ function edit(account: Account): void {
             desktopPageStore.addErrorToast(error);
         }
     });
+}
+
+function openBalanceCheck(account: Account): void {
+    const screen = account.category === AccountCategory.InvestmentAccount.type ? 'invest' : 'statement';
+    router.push({ path: '/reconciliation', query: { screen, accountId: account.id } });
 }
 
 function showReconciliationStatementDialog(account: Account, dateRangeType?: number): void {
