@@ -181,6 +181,30 @@ func updateAllDatabaseTablesStructure(c *core.CliContext) error {
 
 	log.BootInfof(c, "[database.updateAllDatabaseTablesStructure] user external auth table maintained successfully")
 
+	reconciliationModels := []any{
+		new(models.ReconciliationBatch),
+		new(models.ReconciliationFile),
+		new(models.ReconciliationPreview),
+		new(models.ReconciliationEvent),
+		new(models.ReconciliationCommandRecord),
+		new(models.ReconciliationPostedEvent),
+		new(models.ReconciliationAnchor),
+		new(models.ReconciliationBaseline),
+		new(models.ReconciliationSetting),
+		new(models.ReconciliationRule),
+		new(models.ReconciliationReviewItem),
+	}
+
+	for _, model := range reconciliationModels {
+		err = datastore.Container.UserDataStore.SyncStructs(model)
+
+		if err != nil {
+			return err
+		}
+	}
+
+	log.BootInfof(c, "[database.updateAllDatabaseTablesStructure] reconciliation tables maintained successfully")
+
 	err = datastore.Container.UserDataStore.SyncStructs(new(models.InsightsExplorer))
 
 	if err != nil {

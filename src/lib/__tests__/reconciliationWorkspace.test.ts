@@ -10,6 +10,8 @@ import {
     formatMoney,
     formatSigned,
     nextMonthOf,
+    prevMonthOf,
+    shiftPeriod,
 } from '@/lib/reconciliationWorkspace.ts';
 import type { WorkspaceRow } from '@/models/reconciliationWorkspace.ts';
 
@@ -73,6 +75,21 @@ describe('period helpers', () => {
     it('should roll over to the next year after December', () => {
         expect(nextMonthOf(2026, 12)).toEqual({ year: 2027, month: 1 });
         expect(nextMonthOf(2026, 3)).toEqual({ year: 2026, month: 4 });
+    });
+
+    it('should roll over to the previous year before January', () => {
+        expect(prevMonthOf(2026, 1)).toEqual({ year: 2025, month: 12 });
+        expect(prevMonthOf(2026, 3)).toEqual({ year: 2026, month: 2 });
+    });
+
+    it('should shift YYYY-MM periods by months across year boundaries', () => {
+        expect(shiftPeriod('2026-10', 1)).toBe('2026-11');
+        expect(shiftPeriod('2026-12', 1)).toBe('2027-01');
+        expect(shiftPeriod('2026-01', -1)).toBe('2025-12');
+        expect(shiftPeriod('2026-03', -14)).toBe('2025-01');
+        expect(shiftPeriod('2026-03', 0)).toBe('2026-03');
+        expect(shiftPeriod('', 1)).toBe('');
+        expect(shiftPeriod('invalid', -1)).toBe('invalid');
     });
 });
 

@@ -100,3 +100,55 @@ docker compose -f docker-compose.test.yml up -d mock app-mock
 3. 继续 Phase 0 剩余 M7–M9（Go 数据库夹具、Playwright 双模式、CI 门禁），按 workbench-api 落地 Go 正式接口与 Gin/SQLite 持久化。资金不变量逐项验收，不能用覆盖率代替。S05 覆盖率候选值（Go 核心语句 90%、前端业务行 85%、分支 80%）尚待确认。部署数据库类型待核实。
 4. 演示/mock 见第 4 节；mock 为内存态，重启复位；vite 固定 7.x（8.3.5 rolldown 预构建死锁），mock 模式已移除 checker/PWA。CI 设计仍需检查 build.sh、.github/workflows/build-non-main-branch.yml、vitest.config.ts，避免静默跳过测试。
 5. 后续最小业务闭环优先 T13，再补 T12、T14、V03、V04，再推进四源解析和端到端回读。
+
+## 6　2026-12-28 真实 Go 后端进展
+
+本轮已把工作台从 mock 接到真实 Go 后端，并在真实 SQLite 上完成“上传四源合成样例 → 分析/预览 → 修改流水范围 → 确认入账 → 进度/结果 → 原生交易/账户/对账单/待核/覆盖/批次回读 → 重新登录仍存在”的验证闭环：
+
+- `pkg/models/reconciliation.go` 新增批次、文件、预览、命令、入账映射、期末凭证、期初基准、设置、商户规则、待核项表；`cmd/database.go` 注册迁移。
+- `pkg/reconciliation` 提供纯逻辑（金额转分、日期/范围校验、覆盖按日期证据计算、事件分组、来源身份）；`pkg/converters/reconciliation` 提供招行储蓄卡 PDF（`pdftotext -layout`）、招行信用卡 PDF、微信 XLSX（复用 Excelize 数据读取）和支付宝 CSV（复用 CSV 读取，兼容 UTF-8/GB18030）的真实解析。
+- `pkg/services/reconciliation.go` 与 `reconciliation_workspace.go` 实现批次创建、multipart 上传、分析、预览、提交、进度、重试、待核裁决、分类修改、期末凭证、期初预览/确认、投资与设置等读写；`pkg/api/reconciliation.go` 绑定全部 `/api/v1/reconciliation/*` 路由并在 `cmd/webserver.go` 按 `enable_reconciliation` 注册。
+- 配置新增 `enable_reconciliation`、`enable_reconciliation_write`、`max_reconciliation_file_size`；测试镜像与运行镜像加入 `poppler-utils`。SQLite 连接去掉 `cache=shared` 并增加 `_busy_timeout`，修复并发上传/注册时的表锁失败。
+- 前端 P3 金额差异卡片改为使用服务端返回的 `handAmount/billAmount/diff`，不再写死 16/18 元；其余页面沿用现有契约。
+- 新增 `tests/e2e/reconciliation-real.mjs`（完整导入与回读）、`tests/e2e/reconciliation-real-errors.mjs`（失败文件、重复文件、非法流水范围、过期预览、重复请求、跨用户访问、撤销/重开/恢复的真实 HTTP 错误路径）、`scripts/e2e-reconciliation-real.sh`、`.github/workflows/reconciliation.yml`，以及合成夹具 `testdata/reconciliation/fixtures/` 和生成器 `scripts/reconciliation-fixtures/`。
+
+本轮明确未完成/限制：
+
+- 支付方式线索（微信/支付宝的零钱、余额、银行储蓄卡、信用卡等）解析为实际出资账户与分项金额；组合支付按多个原生交易在同一事件事务中入账；无法解析、账户不明确、分项合计不符或存在已入账分量时进入待核。微信/支付宝中由银行卡实际出资的行不再错误记到平台钱包。
+- 退款通过“原交易订单号”显式关联，缺失时按同账户、金额、日期和商户相似度做唯一匹配；找不到、多个候选、超过原交易金额或累计退款超额时进入待核。提交按依赖顺序先原单后退款，并再次校验累计上限；撤销原单时必须连同未撤销退款一起选择，先撤退款再撤原单。
+- 同账户同日同额的精确候选使用全局一对一分配：单候选直接合并，存在竞争或等价解时整组待核，不按文件行顺序抢占；已入账或待提交的平台出资分量与银行卡流水按账户、金额和日期匹配，银行侧重复流水不再重复入账。
+- 批次撤销（`batches/undo.json`）、重开（`batches/reopen.json`）和待核恢复（`events/resolve.json` 的 `resume/retry`）已支持；转账交易、被手改交易、期初基准已确认事件以及被其他批次引用的事件受保护并返回 409，撤销后的原件证据仍保留在批次历史。
+
+当前明确限制：
+
+- 组合支付跨来源证据目前只按同账户、同金额、同日期进行分量抑制；没有独立的证据/资金变动/分配明细表，平台订单与银行流水的多对多证据关系仍不能逐条审计。
+- 同额竞争基于当前可用的同账户/同日/同额及描述证据；没有人工重新关联、解除关联或合并组的完整操作接口。
+- 投资计划/估值/分配目前是持久化设置，不含定投到期项、实扣分配与超额校验；邮箱收件、Android 通知、分类规则回放不在本轮范围。
+- 契约保持现有前端/OpenAPI 不变；真实后端不返回 `server_settings.js` 的 `m:1`。
+
+## 7　2026-12-29 历史期间浏览与时间区间统计
+
+在 `feat/multi-source-reconciliation-s05` 上补齐了工作台的历史期间能力：
+
+- **后端期间参数**：meta/overview/rows/coverage/review/accounts/statements 只读接口支持 `?period=YYYY-MM`；服务层新增按期间/区间加载，覆盖、对账单、账户净额、交易行均按所选期间重算。`/stats.json` 支持 `period` 单月或 `start_period`/`end_period` 闭区间，非法期间或起止倒置返回 400。
+- **前端真实期间选择**：工作台顶部接入真实月份输入、上一月、下一月与「本月」；统计页增加单月/区间切换以及起止期间选择和错误提示；移除交易页下一月演示行与对账单页硬编码的期后行、演示说明，改用后端 `afterRows`。
+- **测试**：新增 `TestReconciliationHistoricalMultiSourceImportAndPeriodReadback`，真实导入 2026-10、2026-11 的四类来源文件，验证原生账本按月回读、工作台按期间返回 rows/coverage/statements/meta、统计单月与区间汇总及非法期间错误；扩展 `tests/e2e/reconciliation-real.mjs` 覆盖真实 API 期间参数、月份导航和统计区间选择。
+
+本轮验证：
+
+- `go test ./pkg/services ./pkg/api ./pkg/reconciliation ./pkg/converters/reconciliation -count=1` 通过（services 约 495s）。
+- `npx vitest run`：16 个文件、38,719 项通过。
+- `NODE_OPTIONS=--max-old-space-size=3584 npx vue-tsc --noEmit` 通过。
+- `bash scripts/e2e-reconciliation-real.sh`：`reconciliation-real.mjs` 与 `reconciliation-real-errors.mjs` 均通过。
+
+已知限制：mock 模式仍只服务当前自然月；历史期间浏览与统计区间以真实 Go 后端为准。
+
+## 8　2026-12-29 长周期多源数据导入修复
+
+针对一年期三源账单（微信 XLSX 676 行、支付宝 CSV 798 行、招行交易流水 PDF 639 行）的排查与修复：
+
+- **前端超时**：`analyze.json` 与预览读取原先走默认 10s 超时，长周期数据在后端仍在处理时前端就报 `timeout of 10000ms exceeded`；两处改用 `DEFAULT_IMPORT_API_TIMEOUT`。
+- **分析落库性能**：待核项原先逐条自动提交并各自 fsync，1474 条事件产生 719 条待核项时分析耗时约 146s；预览、待核项与批次状态改为同一数据库事务提交后，实测同批三源数据约 2.4s。
+- **招行交易流水 PDF 模板**：真实 CMB 交易流水导出使用「记账日期/货币/交易金额/联机余额/交易摘要/对手信息/客户摘要」列，新增独立解析模板并校验相邻余额，639 行全部解析成功。
+- **超时重试去重**：未提交批次的文件不再跨批次互相标记为重复，只做同批次去重；存在已提交同内容文件时仍按跨批次去重，超时重试或刷新后重传可重新生成预览。
+- **测试**：补充 CMB 交易流水文本解析单测、未提交批次重试去重单测；真实上传一年三源数据验证预览计数为 `total=2113, new=1022, question=735, ignore=356`，三文件均 `status=ok`，浏览器端自动上传解析进入预览无超时。

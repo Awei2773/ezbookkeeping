@@ -129,10 +129,10 @@
                                             @update:model-value="store.toggleImportEvent(e.eventId)" />
                             <v-icon v-else :icon="mdiMinusCircleOutline" size="18" class="text-medium-emphasis" />
                             <div>
-                                <div class="font-weight-medium">{{ e.name || e.description }}</div>
-                                <div class="recon-muted">{{ e.description }}</div>
+                                <div class="font-weight-medium">{{ eventDisplayName(e) }}</div>
+                                <div v-if="showEventDescription(e)" class="recon-muted">{{ e.description }}</div>
                                 <div v-if="e.note" class="recon-muted">{{ e.note }}</div>
-                                <div v-if="e.reason && e.reason !== e.description" class="recon-muted">{{ e.reason }}</div>
+                                <div v-if="e.reason && e.reason !== e.description && e.reason !== e.name" class="recon-muted">{{ e.reason }}</div>
                             </div>
                         </div>
                         <div class="text-right">
@@ -240,6 +240,40 @@ const selectedNewRows = computed(() => selectedEvents.value
     .filter((e) => e.group === 'new')
     .reduce((total, e) => total + (e.newRowCount ?? 1), 0));
 const selectedMergeCount = computed(() => selectedEvents.value.filter((e) => e.group === 'merge').length);
+
+function isEmptyDisplayValue(value: string | undefined): boolean {
+    const trimmed = (value ?? '').trim();
+    return trimmed === '' || /^[/／\-—–\s]+$/.test(trimmed);
+}
+
+function eventDisplayName(event: ReconciliationPreviewEvent): string {
+    if (!isEmptyDisplayValue(event.name)) {
+        return (event.name ?? '').trim();
+    }
+    if (!isEmptyDisplayValue(event.description)) {
+        return (event.description ?? '').trim();
+    }
+    switch (event.source) {
+        case 'wechat':
+            return tt('WeChat Pay');
+        case 'alipay':
+            return tt('Alipay');
+        case 'savings':
+            return tt('Savings Account');
+        case 'card':
+            return tt('Credit Card');
+        default:
+            return tt('Transaction');
+    }
+}
+
+function showEventDescription(event: ReconciliationPreviewEvent): boolean {
+    if (isEmptyDisplayValue(event.description)) {
+        return false;
+    }
+    const description = (event.description ?? '').trim();
+    return description !== (event.name ?? '').trim();
+}
 
 const badDependency = computed(() => selectedEvents.value.some((e) => {
     if (!e.dependsOn || e.dependencyReady) {

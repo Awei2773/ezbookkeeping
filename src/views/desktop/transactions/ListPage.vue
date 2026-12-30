@@ -86,21 +86,9 @@
                                        :disabled="loading" @click="importTransaction"
                                        v-if="isDataImportingEnabled()">
                                     {{ tt('Import') }}
-                                    <v-menu activator="parent" :open-on-hover="true" v-if="isDataExportingEnabled()">
-                                        <v-list>
-                                            <v-list-item :disabled="loading || exportingData || !transactions || !transactions.length || transactions.length < 1"
-                                                         @click="exportTransactions('csv')">
-                                                <v-list-item-title>{{ tt('Export to CSV (Comma-separated values) File') }}</v-list-item-title>
-                                            </v-list-item>
-                                            <v-list-item :disabled="loading || exportingData || !transactions || !transactions.length || transactions.length < 1"
-                                                         @click="exportTransactions('tsv')">
-                                                <v-list-item-title>{{ tt('Export to TSV (Tab-separated values) File') }}</v-list-item-title>
-                                            </v-list-item>
-                                        </v-list>
-                                    </v-menu>
                                 </v-btn>
                                 <v-btn class="ms-3" color="default" variant="outlined"
-                                       :disabled="loading || exportingData || !transactions || !transactions.length || transactions.length < 1" v-if="!isDataImportingEnabled() && isDataExportingEnabled()">
+                                       :disabled="loading || exportingData || !transactions || !transactions.length || transactions.length < 1" v-if="isDataExportingEnabled()">
                                     {{ tt('Export') }}
                                     <v-menu activator="parent">
                                         <v-list>

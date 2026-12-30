@@ -27,8 +27,7 @@
                 <div class="drop-zone mb-3 text-center text-body-2 text-medium-emphasis"
                      :class="{ 'drop-zone-disabled': store.importLoading }"
                      role="button" tabindex="0" :aria-label="tt('Drag Files Here')"
-                     @click="pickFiles" @keydown.enter.prevent="pickFiles" @keydown.space.prevent="pickFiles"
-                     @dragover.prevent @drop.prevent="onDrop">
+                     @click="pickFiles" @keydown.enter.prevent="pickFiles" @keydown.space.prevent="pickFiles">
                     {{ tt('Drag Files Here') }}
                 </div>
 
@@ -130,12 +129,6 @@ function onFileChange(event: Event): void {
         store.addImportFiles(files);
     }
     input.value = '';
-}
-
-function onDrop(event: DragEvent): void {
-    if (event.dataTransfer?.files) {
-        store.addImportFiles(Array.from(event.dataTransfer.files));
-    }
 }
 
 function clearFiles(): void {

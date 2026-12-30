@@ -3059,7 +3059,7 @@
     "Select Accounts And Files": "选择账户和文件，解析后可调整流水范围",
     "Import Scope": "导入范围",
     "Import Period Is Confirmed In Preview": "无需提前选择月份，解析完成后在预览中确认流水范围",
-    "Drag Files Here": "点击选择文件，或将文件拖到此处",
+    "Drag Files Here": "点击选择文件，或将文件拖入页面任意位置",
     "Uploading": "上传中",
     "Events": "事件",
     "No Files Selected": "尚未选择文件",
@@ -3495,5 +3495,13 @@
     "Voucher Linked": "已关联凭证",
     "WeChat Pay": "微信支付",
     "Reconciliation Workspace": "对账工作台",
-    "Check Balance": "核对余额"
+    "Check Balance": "核对余额",
+    "Start Period": "开始期间",
+    "End Period": "结束期间",
+    "Release To Upload And Parse Files": "松开鼠标，自动上传并解析",
+    "Drop Files Anywhere To Upload": "拖入页面任意位置即可，支持一次拖入多个账单文件",
+    "Automatic Upload": "自动上传",
+    "Automatic Parse": "自动解析",
+    "Open Preview After Parsing": "解析后进入导入预览",
+    "Upload Parse And Preview Start On Release": "松开鼠标后自动上传、解析并回显解析结果"
 }

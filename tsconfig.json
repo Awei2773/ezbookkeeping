@@ -18,6 +18,8 @@
     "include": [
         "src/**/*",
         "vite.config.ts",
+        "vite.config.mock.ts",
+        "vite.config.real.ts",
         "vitest.config.ts"
     ]
 }

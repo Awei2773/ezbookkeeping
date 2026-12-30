@@ -292,12 +292,12 @@ func TestGetDateFirstTimeInTimezone_AmbiguousMidnight(t *testing.T) {
 	assert.Equal(t, nil, err)
 
 	// Select the first occurrence of midnight when it occurs twice.
-	expectedValue := "2026-11-01T00:00:00-04:00"
-	actualValue := GetDateFirstTimeInTimezone(time.Date(2026, 11, 1, 12, 0, 0, 0, time.UTC), havanaLocation).Format(time.RFC3339Nano)
+	expectedValue := "2025-11-02T00:00:00-04:00"
+	actualValue := GetDateFirstTimeInTimezone(time.Date(2025, 11, 2, 12, 0, 0, 0, time.UTC), havanaLocation).Format(time.RFC3339Nano)
 	assert.Equal(t, expectedValue, actualValue)
 
-	expectedValue = "2026-11-02T00:00:00-05:00"
-	actualValue = GetDateFirstTimeInTimezone(time.Date(2026, 11, 2, 12, 0, 0, 0, time.UTC), havanaLocation).Format(time.RFC3339Nano)
+	expectedValue = "2025-11-03T00:00:00-05:00"
+	actualValue = GetDateFirstTimeInTimezone(time.Date(2025, 11, 3, 12, 0, 0, 0, time.UTC), havanaLocation).Format(time.RFC3339Nano)
 	assert.Equal(t, expectedValue, actualValue)
 }
 
@@ -377,8 +377,8 @@ func TestParseFromLongDateFirstTimeInTimezone_AmbiguousMidnight(t *testing.T) {
 	assert.Equal(t, nil, err)
 
 	// Midnight occurs twice; the date begins at the first occurrence, still UTC-4.
-	expectedValue := "2026-11-01T00:00:00-04:00"
-	actualTime, err := ParseFromLongDateFirstTimeInTimezone("2026-11-01", havanaLocation)
+	expectedValue := "2025-11-02T00:00:00-04:00"
+	actualTime, err := ParseFromLongDateFirstTimeInTimezone("2025-11-02", havanaLocation)
 	assert.Equal(t, nil, err)
 	actualValue := actualTime.Format(time.RFC3339)
 	assert.Equal(t, expectedValue, actualValue)
@@ -529,14 +529,14 @@ func TestParseFromLongDateLastTimeInTimezone_AmbiguousMidnight(t *testing.T) {
 	assert.Equal(t, nil, err)
 
 	// The previous date ends before the first occurrence of repeated midnight.
-	expectedValue := "2026-10-31T23:59:59.999999999-04:00"
-	actualTime, err := ParseFromLongDateLastTimeInTimezone("2026-10-31", havanaLocation)
+	expectedValue := "2025-11-01T23:59:59.999999999-04:00"
+	actualTime, err := ParseFromLongDateLastTimeInTimezone("2025-11-01", havanaLocation)
 	assert.Equal(t, nil, err)
 	actualValue := actualTime.Format(time.RFC3339Nano)
 	assert.Equal(t, expectedValue, actualValue)
 
-	expectedValue = "2026-11-01T23:59:59.999999999-05:00"
-	actualTime, err = ParseFromLongDateLastTimeInTimezone("2026-11-01", havanaLocation)
+	expectedValue = "2025-11-02T23:59:59.999999999-05:00"
+	actualTime, err = ParseFromLongDateLastTimeInTimezone("2025-11-02", havanaLocation)
 	assert.Equal(t, nil, err)
 	actualValue = actualTime.Format(time.RFC3339Nano)
 	assert.Equal(t, expectedValue, actualValue)
@@ -1355,9 +1355,12 @@ func TestGetScheduledTransactionFinalTime_TimezoneWithMidnightDST(t *testing.T) 
 		assert.Equal(t, expectedValue, actualValue)
 	}
 
-	// Repeated midnight uses its first occurrence.
-	expectedValue = "2026-11-01T00:00:00-04:00"
-	actualTime = GetScheduledTransactionFinalTime(time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC).Unix(), scheduledAt, createdUnixTime, havanaLocation)
+	// Repeated midnight uses its first occurrence. Cuba no longer falls back
+	// in November 2026, so use the historical 2025 transition to test this path.
+	havana2025CreatedUnixTime := time.Date(2025, 1, 1, 0, 0, 0, 0, time.UTC).Unix()
+	havana2025ScheduledAt := GetScheduledTransactionScheduledAt(havana2025CreatedUnixTime, havanaLocation)
+	expectedValue = "2025-11-02T00:00:00-04:00"
+	actualTime = GetScheduledTransactionFinalTime(time.Date(2025, 11, 2, 0, 0, 0, 0, time.UTC).Unix(), havana2025ScheduledAt, havana2025CreatedUnixTime, havanaLocation)
 	assert.NotNil(t, actualTime)
 	if actualTime != nil {
 		actualValue := actualTime.Format(time.RFC3339)

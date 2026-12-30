@@ -214,6 +214,7 @@ const (
 	defaultUserAvatarFileMaxSize         uint32 = 1048576  // 1MB
 
 	defaultImportFileMaxSize uint32 = 10485760 // 10MB
+	defaultReconciliationFileMaxSize uint32 = 20971520 // 20MB
 
 	defaultExchangeRatesDataRequestTimeout uint32 = 10000 // 10 seconds
 )
@@ -473,9 +474,12 @@ type Config struct {
 	DefaultFeatureRestrictions    core.UserFeatureRestrictions
 
 	// Data
-	EnableDataExport  bool
-	EnableDataImport  bool
-	MaxImportFileSize uint32
+	EnableDataExport            bool
+	EnableDataImport            bool
+	MaxImportFileSize           uint32
+	EnableReconciliation        bool
+	EnableReconciliationWrite   bool
+	MaxReconciliationFileSize   uint32
 
 	// Tip
 	LoginPageTips MultiLanguageContentConfig
@@ -1262,6 +1266,9 @@ func loadDataConfiguration(config *Config, configFile *ini.File, sectionName str
 	config.EnableDataExport = getConfigItemBoolValue(configFile, sectionName, "enable_export", false)
 	config.EnableDataImport = getConfigItemBoolValue(configFile, sectionName, "enable_import", false)
 	config.MaxImportFileSize = getConfigItemUint32Value(configFile, sectionName, "max_import_file_size", defaultImportFileMaxSize)
+	config.EnableReconciliation = getConfigItemBoolValue(configFile, sectionName, "enable_reconciliation", false)
+	config.EnableReconciliationWrite = getConfigItemBoolValue(configFile, sectionName, "enable_reconciliation_write", false)
+	config.MaxReconciliationFileSize = getConfigItemUint32Value(configFile, sectionName, "max_reconciliation_file_size", defaultReconciliationFileMaxSize)
 
 	return nil
 }

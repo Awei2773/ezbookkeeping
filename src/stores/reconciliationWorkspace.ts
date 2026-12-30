@@ -3,7 +3,7 @@ import { defineStore } from 'pinia';
 
 import services from '@/lib/services.ts';
 import { flowRangeOf, inferSourceKind, isValidFlowRange } from '@/lib/reconciliation.ts';
-import { nextMonthOf } from '@/lib/reconciliationWorkspace.ts';
+import { nextMonthOf, shiftPeriod } from '@/lib/reconciliationWorkspace.ts';
 import { isMockModeEnabled } from '@/lib/server_settings.ts';
 
 import type {
@@ -70,6 +70,12 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
     // 导航与筛选（纯前端状态）
     const screen = ref<WorkspaceScreen>('home');
     const month = ref<number>(3);
+    // 工作台当前浏览期间（YYYY-MM）；空字符串表示使用服务端默认（当前自然月）。
+    const period = ref<string>('');
+    // 统计页时间区间（YYYY-MM）；非空 start+end 时按区间汇总，否则按浏览期间。
+    const statsRangeMode = ref<boolean>(false);
+    const statsStartPeriod = ref<string>('');
+    const statsEndPeriod = ref<string>('');
     const filterAccount = ref<number>(-1);
     const channelFilter = ref<string>('');
     const verifyFilter = ref<string>('');
@@ -108,6 +114,28 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
         screen.value = next;
     }
 
+    function setPeriod(next: string): Promise<void> {
+        period.value = next || '';
+        return load();
+    }
+
+    function shiftCurrentPeriod(delta: number): Promise<void> {
+        const base = period.value || meta.value?.period || '';
+        return setPeriod(shiftPeriod(base, delta));
+    }
+
+    function resetPeriod(): Promise<void> {
+        period.value = '';
+        return load();
+    }
+
+    function setStatsRange(startPeriod: string, endPeriod: string): Promise<void> {
+        statsRangeMode.value = !!(startPeriod || endPeriod);
+        statsStartPeriod.value = startPeriod || '';
+        statsEndPeriod.value = endPeriod || '';
+        return load();
+    }
+
     function handleError(error: unknown): void {
         errorMessage.value = errorText(error);
     }
@@ -124,15 +152,19 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
         loading.value = true;
         errorMessage.value = '';
 
+        const current = period.value || '';
+
         return Promise.all([
-            services.getReconciliationMeta(),
-            services.getReconciliationOverview(),
-            services.getReconciliationRows(),
-            services.getReconciliationCoverage(),
-            services.getReconciliationReview(),
-            services.getReconciliationAccounts(),
-            services.getReconciliationStatementList(),
-            services.getReconciliationStats(),
+            services.getReconciliationMeta(current),
+            services.getReconciliationOverview(current),
+            services.getReconciliationRows(current),
+            services.getReconciliationCoverage(current),
+            services.getReconciliationReview(current),
+            services.getReconciliationAccounts(current),
+            services.getReconciliationStatementList(current),
+            statsRangeMode.value
+                ? services.getReconciliationStats({ startPeriod: statsStartPeriod.value, endPeriod: statsEndPeriod.value })
+                : services.getReconciliationStats({ period: current }),
             services.getReconciliationBatches(),
             services.getReconciliationInvest(),
             services.getReconciliationSettings(),
@@ -620,12 +652,14 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
 
     return {
         snapshot, loading, errorMessage,
-        screen, month, filterAccount, channelFilter, verifyFilter, sourceFilter, categoryFilter, batchFilter, eventMode,
+        screen, month, period, statsRangeMode, statsStartPeriod, statsEndPeriod,
+        filterAccount, channelFilter, verifyFilter, sourceFilter, categoryFilter, batchFilter, eventMode,
         accountIndex, reviewTab, statsTab, investTab, savedFilter,
         importFiles, importBatchId, importPreviewRev, importPreview, importSelectedEventIds,
         importLoading, importError, importCommand, importAccountIds, importFileRanges, page, pageSize,
         meta, view, state, currentAccount, currentStatement,
-        go, load, addImportFiles, removeImportFile, setImportFileKind, reuploadImportFile,
+        go, load, setPeriod, shiftCurrentPeriod, resetPeriod, setStatsRange,
+        addImportFiles, removeImportFile, setImportFileKind, reuploadImportFile,
         getImportFileRange, setImportFileRange,
         analyzeImport, toggleImportEvent, selectAllImportEvents, clearImportSelection, commitImport, clearImportFlow,
         resume, retryAll, resolveConflict, editCategory,

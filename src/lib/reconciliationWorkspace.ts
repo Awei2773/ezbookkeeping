@@ -82,6 +82,29 @@ export function nextMonthOf(year: number, month: number): { year: number; month:
     return month === 12 ? { year: year + 1, month: 1 } : { year, month: month + 1 };
 }
 
+export function prevMonthOf(year: number, month: number): { year: number; month: number } {
+    return month === 1 ? { year: year - 1, month: 12 } : { year, month: month - 1 };
+}
+
+/** 对 YYYY-MM 期间前后平移 delta 个月，返回新的 YYYY-MM 字符串。 */
+export function shiftPeriod(period: string, delta: number): string {
+    const match = /^(\d{4})-(\d{2})$/.exec(period || '');
+    if (!match) {
+        return period || '';
+    }
+    let year = Number(match[1]);
+    let month = Number(match[2]) + delta;
+    while (month > 12) {
+        month -= 12;
+        year += 1;
+    }
+    while (month < 1) {
+        month += 12;
+        year -= 1;
+    }
+    return `${year}-${String(month).padStart(2, '0')}`;
+}
+
 export function formatGapText(month: number, gaps: [number, number][]): string {
     return gaps
         .map(([a, b]) => `${formatDaySlash(month, a)} 至 ${formatDaySlash(month, b)}（${b - a + 1} 天）`)

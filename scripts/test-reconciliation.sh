@@ -65,17 +65,43 @@ doctor() {
     fi
 
     echo "-- 延迟项 --"
-    warn "pdftotext(Poppler)：Phase 1 四源 PDF 解析才需要，届时装入 Go 构建镜像，宿主机不装"
-    warn "宿主机不安装 Go/Node/gvm；版本由镜像锁定：Go 1.27.3、Node 26.13"
+    if docker run --rm "$GO_IMAGE" sh -c 'command -v pdftotext >/dev/null' 2>/dev/null; then
+        ok "Go 测试镜像内已包含 pdftotext（poppler-utils）"
+    else
+        fail "Go 测试镜像缺少 pdftotext，请重建镜像"; status=1
+    fi
+    warn "宿主机不安装 Go/gvm；版本由镜像锁定：Go 1.27.3、Node 26.13"
 
     echo "== 体检完成 =="
     if [ "$status" -eq 0 ]; then ok "环境就绪"; else fail "存在缺失项，见上"; fi
     return "$status"
 }
 
-fast()        { echo "fast: 待 M3/M5 填充（合约 + 前端单测 + 关键双模式）"; return 1; }
-integration() { echo "integration: 待 M7 填充（数据库集成测试）"; return 1; }
-e2e()         { echo "e2e: 待 M8 填充（双模式浏览器）"; return 1; }
+go_test() {
+    docker run --rm -v "$ROOT:/src" -v ezbookkeeping_gomod:/go/pkg/mod -w /src "$GO_IMAGE" \
+        sh -c "cd /src && $1"
+}
+
+fast() {
+    echo "== Go：对账核心与四源解析 =="
+    go_test "go test ./pkg/reconciliation ./pkg/converters/reconciliation ./pkg/services -run 'TestParse|TestComputeCoverage|TestDecideGroup|TestBuildSourceKey|TestValidateFileRange|TestReconciliation' -count=1"
+    echo "== 前端：类型检查与对账单测 =="
+    if ! command -v npx >/dev/null 2>&1; then
+        fail "本机缺少 Node/npx，无法运行前端类型检查和 Vitest"; return 1
+    fi
+    NODE_OPTIONS=--max-old-space-size=3584 npx vue-tsc --noEmit
+    npx vitest run src/lib/__tests__/reconciliation.test.ts src/lib/__tests__/reconciliationWorkspace.test.ts
+}
+
+integration() {
+    echo "== Go：真实 SQLite 数据库集成测试（对账） =="
+    go_test "go test ./pkg/reconciliation ./pkg/converters/reconciliation ./pkg/services -count=1"
+}
+
+e2e() {
+    echo "== 真实后端 + 真实前端 Playwright 端到端验收 =="
+    "$ROOT/scripts/e2e-reconciliation-real.sh"
+}
 
 all() {
     doctor

@@ -40,7 +40,7 @@ RUN ./build.sh frontend
 FROM alpine:3.24.3
 LABEL maintainer="MaysWind <i@mayswind.net>"
 RUN addgroup -S -g 1000 ezbookkeeping && adduser -S -G ezbookkeeping -u 1000 ezbookkeeping
-RUN apk --no-cache add tzdata
+RUN apk --no-cache add tzdata poppler-utils
 COPY docker/docker-entrypoint.sh /docker-entrypoint.sh
 RUN chmod +x /docker-entrypoint.sh
 RUN mkdir -p /ezbookkeeping && chown 1000:1000 /ezbookkeeping \

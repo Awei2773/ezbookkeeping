@@ -86,7 +86,11 @@
         <v-card variant="outlined" class="mb-3" v-if="store.accountIndex === 0">
             <v-card-title>{{ tt('Post Period Changes') }}</v-card-title>
             <v-card-text>
-                <div class="recon-row"><div>{{ nextMonthDateLabel }} {{ tt('Community Supermarket') }}</div><div class="recon-amount">-¥30.00</div></div>
+                <div v-if="st.afterRows.length === 0" class="recon-muted">{{ tt('No Posted Records In This Account This Month') }}</div>
+                <div class="recon-row" :key="i" v-for="(r, i) in st.afterRows">
+                    <div>{{ formatDaySlash(store.meta?.month || 1, r.date) }} {{ r.title }}</div>
+                    <div class="recon-amount">{{ formatSigned(r.amount) }}</div>
+                </div>
                 <div class="recon-row"><div>{{ tt('Current Balance') }}</div><div class="recon-amount">{{ formatMoney(st.current) }}</div></div>
             </v-card-text>
         </v-card>
@@ -120,8 +124,7 @@
                     <div class="recon-row"><div>{{ tt('Affected Rows') }}</div><div>{{ baselinePreview.affectedRows }} {{ tt('Rows') }}</div></div>
                     <div class="recon-row"><div>{{ tt('Baseline Difference') }}</div><div>{{ baselinePreview.base == null ? tt('First Setting') : formatSigned(baselinePreview.suggestion - baselinePreview.base) }}</div></div>
                     <div class="recon-row"><div>{{ endDateLabel }} {{ tt('Closing') }}</div><div>{{ formatMoney(baselinePreview.anchor) }}</div></div>
-                    <div class="recon-row"><div>{{ nextMonthDateLabel }} {{ tt('Current Value') }}</div><div>{{ formatMoney(baselinePreview.current) }} → {{ formatMoney(baselinePreview.anchor! - (store.accountIndex === 0 ? 3000 : 0)) }}</div></div>
-                    <p class="recon-muted mt-2">{{ tt('Demo account starts in March; opening change is not income or expense and does not replace independent voucher verification') }}</p>
+                    <div class="recon-row"><div>{{ tt('Current Value') }}</div><div>{{ formatMoney(baselinePreview.current) }}</div></div>
                 </v-card-text>
                 <v-card-actions>
                     <v-spacer />
@@ -182,7 +185,6 @@ import {
     formatDaySlash,
     formatMoney,
     formatSigned,
-    nextMonthOf,
 } from '@/lib/reconciliationWorkspace.ts';
 import type { WorkspaceOpeningPreview, WorkspaceRow } from '@/models/reconciliationWorkspace.ts';
 import CoverageTrack from '../CoverageTrack.vue';
@@ -197,10 +199,6 @@ const account = computed(() => store.currentAccount);
 
 const startDateLabel = computed<string>(() => formatDaySlash(meta.value?.month || 1, 1));
 const endDateLabel = computed<string>(() => formatDaySlash(meta.value?.month || 1, daysInMonth(meta.value?.year || new Date().getFullYear(), meta.value?.month || 1)));
-const nextMonthDateLabel = computed<string>(() => {
-    const next = nextMonthOf(meta.value?.year || new Date().getFullYear(), meta.value?.month || 1);
-    return formatDaySlash(next.month, 2);
-});
 
 const openingDisplay = computed<number | null>(() => {
     if (!st.value) {
@@ -375,7 +373,6 @@ function restoreHistory(value: number): void {
 
 function viewAccountTransactions(): void {
     store.clearFilters();
-    store.month = store.meta?.month || 3;
     store.filterAccount = store.accountIndex;
     store.go('transactions');
 }

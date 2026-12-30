@@ -3,7 +3,7 @@
 import { defineConfig, mergeConfig } from 'vite';
 import baseConfig from './vite.config';
 
-const mockTarget = process.env.MOCK_API_TARGET || 'http://127.0.0.1:8787';
+const mockTarget = process.env['MOCK_API_TARGET'] || 'http://127.0.0.1:8787';
 
 const DROP_PLUGIN_PREFIXES = ['vite-plugin-checker', 'vite-plugin-pwa'];
 
@@ -28,8 +28,8 @@ export default defineConfig(async (env) => {
 
     // mock/演示模式不需要 dev 时的整库类型检查（vue-tsc）和 PWA，
     // 它们会把内存吃满并拖慢启动（7.7G 机器上曾压到 swap 抖动）。
-    if (Array.isArray(merged.plugins)) {
-        merged.plugins = (merged.plugins as unknown[])
+    if (Array.isArray(merged['plugins'])) {
+        merged['plugins'] = (merged['plugins'] as unknown[])
             .flat(Infinity)
             .filter((p) => {
                 const name = (p && typeof p === 'object') ? (p as { name?: unknown }).name : undefined;

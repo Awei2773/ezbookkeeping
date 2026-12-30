@@ -100,16 +100,16 @@
                 <template v-if="reviewTab === 0">
                     <f7-card v-if="review.conflict.pending">
                         <f7-card-content>
-                            <div class="recon-section-title">{{ tt('Shanjian Bookstore') }}</div>
+                            <div class="recon-section-title">{{ tt('Amount Differences') }}</div>
                             <div class="recon-row">
                                 <span>{{ tt('Manual Entry') }}</span>
                                 <span>{{ formatMoney(review.conflict.handAmount) }}</span>
                             </div>
                             <div class="recon-row">
-                                <span>{{ tt('Alipay Statement') }}</span>
+                                <span>{{ tt('Statement') }}</span>
                                 <span>{{ formatMoney(review.conflict.billAmount) }}</span>
                             </div>
-                            <div class="recon-hint margin-top-half">{{ tt('Same Merchant, Amount Differs By 2 Yuan') }}</div>
+                            <div class="recon-hint margin-top-half">{{ tt('Difference') }} {{ formatMoney(review.conflict.diff) }}</div>
                             <div class="recon-actions">
                                 <f7-button outline round :class="{ 'disabled': store.loading }"
                                            @click="resolveConflict(false)">{{ tt('Keep Original Ledger') }}</f7-button>

@@ -16,13 +16,13 @@
         <!-- 金额差异 -->
         <template v-if="store.reviewTab === 0">
             <v-card v-if="conflict.pending" variant="outlined" class="mb-3">
-                <v-card-title>{{ conflictDateLabel }} {{ tt('Shanjian Bookstore') }}</v-card-title>
+                <v-card-title>{{ tt('Amount Differences') }}</v-card-title>
                 <v-card-text>
-                    <div class="recon-row"><div>{{ tt('Manual Entry') }} · {{ tt('Alipay Balance') }}</div><div class="recon-amount">¥16.00</div></div>
-                    <div class="recon-row"><div>{{ tt('Alipay Statement') }}</div><div class="recon-amount">¥18.00</div></div>
+                    <div class="recon-row"><div>{{ tt('Manual Entry') }}</div><div class="recon-amount">{{ formatMoney(conflict.handAmount) }}</div></div>
+                    <div class="recon-row"><div>{{ tt('Statement') }}</div><div class="recon-amount">{{ formatMoney(conflict.billAmount) }}</div></div>
                     <v-alert type="warning" variant="tonal" density="compact" class="mt-3 mb-0">
-                        <div class="font-weight-medium">{{ tt('Same Merchant, Amount Differs By 2 Yuan') }}</div>
-                        <div class="recon-muted">{{ tt('Fixing by statement reduces Alipay balance by 2 and increases expense by 2') }}</div>
+                        <div class="font-weight-medium">{{ tt('Difference') }} {{ formatMoney(conflict.diff) }}</div>
+                        <div class="recon-muted">{{ tt('Transactions with amount or account mismatch appear here') }}</div>
                     </v-alert>
                 </v-card-text>
                 <v-card-actions>
@@ -94,7 +94,7 @@
             <v-card>
                 <v-card-title>{{ confirmType === 'fix' ? tt('Fix Existing Transaction') : tt('Keep Original Manual Entry') }}</v-card-title>
                 <v-card-text>
-                    {{ confirmType === 'fix' ? tt('Change 16 yuan to 18 yuan, no new transaction; fix is protected from undo') : tt('Keep 16 yuan and record the bill difference; balance unchanged') }}
+                    {{ confirmType === 'fix' ? `${tt('Fix By Statement')} ${formatMoney(conflict.handAmount)} → ${formatMoney(conflict.billAmount)}` : tt('Keep Original Manual Entry') }}
                 </v-card-text>
                 <v-card-actions>
                     <v-spacer />
@@ -111,7 +111,7 @@ import { computed, ref } from 'vue';
 
 import { useI18n } from '@/locales/helpers.ts';
 import { useReconciliationWorkspaceStore } from '@/stores/reconciliationWorkspace.ts';
-import { formatDay, formatDaySlash } from '@/lib/reconciliationWorkspace.ts';
+import { formatDay, formatMoney } from '@/lib/reconciliationWorkspace.ts';
 
 const { tt } = useI18n();
 const store = useReconciliationWorkspaceStore();
@@ -119,7 +119,6 @@ const store = useReconciliationWorkspaceStore();
 const CATEGORIES = ['日用', '餐饮', '学习', '出行', '待分类'];
 
 const view = computed(() => store.view);
-const conflictDateLabel = computed<string>(() => formatDaySlash(store.meta?.month || 1, 8));
 const review = computed(() => view.value?.review ?? {
     conflict: { pending: false, decision: '', handAmount: -1600, billAmount: -1800, diff: 200 },
     todo: [], uncategorized: [],
@@ -129,10 +128,10 @@ const hasFailed = computed<boolean>(() => review.value.todo.some((t) => t.failed
 
 const decisionText = computed<string>(() => {
     if (conflict.value.decision === 'fix') {
-        return tt('Bookstore expense fixed to 18 yuan');
+        return tt('Confirmed Entry');
     }
     if (conflict.value.decision === 'keep') {
-        return tt('Kept 16 yuan manual entry, bill difference retained');
+        return tt('Keep Original Manual Entry');
     }
     return tt('Transactions with amount or account mismatch appear here');
 });

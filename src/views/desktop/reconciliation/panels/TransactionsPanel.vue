@@ -26,10 +26,6 @@
         </v-alert>
 
         <div class="d-flex flex-wrap align-center ga-2 mb-2">
-            <v-btn-toggle v-model="store.month" density="compact" variant="outlined" divided>
-                <v-btn :value="currentMonth">{{ currentMonth }} {{ tt('Month') }}</v-btn>
-                <v-btn :value="nextMonth">{{ nextMonth }} {{ tt('Month') }}</v-btn>
-            </v-btn-toggle>
             <v-select class="ms-2" density="compact" hide-details variant="outlined" style="max-width: 220px;"
                       :label="tt('Filter by Account')"
                       :items="accountOptions" item-title="name" item-value="index"
@@ -156,7 +152,6 @@ import {
     formatDay,
     formatMoney,
     formatSigned,
-    nextMonthOf,
     sumAmount,
 } from '@/lib/reconciliationWorkspace.ts';
 import type { WorkspaceRow } from '@/models/reconciliationWorkspace.ts';
@@ -164,12 +159,9 @@ import type { WorkspaceRow } from '@/models/reconciliationWorkspace.ts';
 const { tt } = useI18n();
 const store = useReconciliationWorkspaceStore();
 
-const currentMonth = computed<number>(() => store.meta?.month || 3);
-const nextMonth = computed<number>(() => nextMonthOf(store.meta?.year || new Date().getFullYear(), currentMonth.value).month);
+const view = computed(() => store.view);
 
 const CATEGORIES = ['日用', '餐饮', '学习', '出行', '待分类'];
-
-const view = computed(() => store.view);
 
 const accountOptions = computed(() => [
     { index: -1, name: tt('All Accounts') },
@@ -193,19 +185,7 @@ const sourceOptions = ['微信', '招行', '支付宝', '信用卡', '手工'];
 const categoryOptions = computed(() => [...new Set(store.view?.rows.map((r) => r.category) ?? [])]);
 const batchOptions = computed(() => store.view?.batches.map((b) => `批次 #${b.seq}`) ?? []);
 
-const aprilRow: WorkspaceRow = {
-    id: 'a', date: 2, title: '社区超市', accountIndex: 0, accountName: '招行储蓄卡', amount: -3000,
-    category: '日用', source: '手工记录', description: '期后消费，仅影响 4 月及当前余额。', kind: '支出',
-    channel: 'manual', verify: 'manual', sourceBatch: '手记', batchSeq: null, categoryEdited: false,
-    editableCategory: false, eventId: -1,
-};
-
-const ledgerRows = computed<WorkspaceRow[]>(() => {
-    if (store.month === currentMonth.value) {
-        return store.view?.rows ?? [];
-    }
-    return [aprilRow];
-});
+const ledgerRows = computed<WorkspaceRow[]>(() => store.view?.rows ?? []);
 
 const filteredRows = computed<WorkspaceRow[]>(() => {
     const rows = filterWorkspaceRows(ledgerRows.value, {

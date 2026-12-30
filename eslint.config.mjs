@@ -15,6 +15,7 @@ export default [
     {
         ignores: [
             'dist/**',
+            'docs/**/generated.d.ts',
             '**/*.{js,jsx,cjs,mjs}'
         ]
     },

@@ -3059,7 +3059,7 @@
     "Select Accounts And Files": "Select accounts and files. Flow ranges can be adjusted after parsing",
     "Import Scope": "Import scope",
     "Import Period Is Confirmed In Preview": "No need to choose a month in advance; confirm the flow range in the preview",
-    "Drag Files Here": "Click to select files, or drop them here",
+    "Drag Files Here": "Click to select files, or drop them anywhere on the page",
     "Uploading": "Uploading",
     "Events": "Events",
     "No Files Selected": "No files selected",
@@ -3495,5 +3495,13 @@
     "Voucher Linked": "Voucher Linked",
     "WeChat Pay": "WeChat Pay",
     "Reconciliation Workspace": "Reconciliation Workspace",
-    "Check Balance": "Check Balance"
+    "Check Balance": "Check Balance",
+    "Start Period": "Start Period",
+    "End Period": "End Period",
+    "Release To Upload And Parse Files": "Release To Upload And Parse Files",
+    "Drop Files Anywhere To Upload": "Drop Files Anywhere To Upload",
+    "Automatic Upload": "Automatic Upload",
+    "Automatic Parse": "Automatic Parse",
+    "Open Preview After Parsing": "Open Preview After Parsing",
+    "Upload Parse And Preview Start On Release": "Upload Parse And Preview Start On Release"
 }
