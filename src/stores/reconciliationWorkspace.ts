@@ -46,6 +46,44 @@ function requestId(): string {
     return `recon-${Date.now()}-${Math.random().toString(36).slice(2, 10)}`;
 }
 
+interface PendingCommit {
+    requestId: string;
+    key: string;
+    batchId: string;
+    createdAt: number;
+}
+
+const PENDING_COMMIT_STORAGE_KEY = 'ezbookkeeping.reconciliation.pendingCommit';
+
+function loadPendingCommits(): PendingCommit[] {
+    try {
+        const raw = window.localStorage.getItem(PENDING_COMMIT_STORAGE_KEY);
+        if (!raw) {
+            return [];
+        }
+        const parsed = JSON.parse(raw) as PendingCommit | PendingCommit[];
+        const list = Array.isArray(parsed) ? parsed : [parsed];
+        return list
+            .filter((item) => item && item.requestId && item.key && item.batchId)
+            .map((item) => ({ ...item, createdAt: item.createdAt || Date.now() }));
+    } catch {
+        return [];
+    }
+}
+
+function savePendingCommits(value: PendingCommit[]): void {
+    try {
+        if (value.length > 0) {
+            window.localStorage.setItem(PENDING_COMMIT_STORAGE_KEY, JSON.stringify(value));
+        } else {
+            window.localStorage.removeItem(PENDING_COMMIT_STORAGE_KEY);
+        }
+    } catch {
+        // localStorage can be unavailable in private or embedded contexts; the
+        // in-memory pending state still protects retries in this session.
+    }
+}
+
 function responseError(reply: { data?: unknown } | null | undefined): string | undefined {
     const data = reply?.data as { errorMessage?: string } | undefined;
     return data?.errorMessage;
@@ -92,14 +130,20 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
     // 导入流程状态
     const importFiles = ref<ImportFileEntry[]>([]);
     const importBatchId = ref<string>('');
+    const importContextVersion = ref(0);
     const importPreviewRev = ref<number>(0);
     const importPreview = ref<ReconciliationPreviewResponse | null>(null);
     const importSelectedEventIds = ref<string[]>([]);
     const importLoading = ref<boolean>(false);
+    let importLoadingOwner = 0;
     const importError = ref<string>('');
     const importCommand = ref<ReconciliationCommand | null>(null);
+    const recoveredCommands = ref<ReconciliationCommand[]>([]);
     const importAccountIds = ref<string[]>([]);
+    const importFileAccounts = ref<Record<string, string>>({});
     const importFileRanges = ref<Record<string, { start: string; end: string }>>({});
+    const pendingCommits = ref<PendingCommit[]>(loadPendingCommits());
+    let pendingRecoveryInFlight = false;
     const page = ref<number>(0);
     const pageSize = ref<number>(50);
     let importFileSeq = 0;
@@ -218,9 +262,7 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
             if (month.value !== meta.month && month.value !== nextMonth) {
                 month.value = meta.month;
             }
-            if (importAccountIds.value.length === 0) {
-                importAccountIds.value = meta.accounts.map((a) => a.id);
-            }
+            void recoverPendingCommits();
         }).catch((error) => {
             loading.value = false;
             handleError(error);
@@ -240,6 +282,7 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
     // ---- 导入流程（批次契约） ----
     function resetImportFileRanges(): void {
         importFileRanges.value = {};
+        importFileAccounts.value = {};
     }
 
     function setImportFileRangesFromPreview(files: { fileId: string, rangeStart?: string, rangeEnd?: string, declaredRange?: string, range?: string }[]): void {
@@ -250,11 +293,33 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
         importFileRanges.value = next;
     }
 
+    function setImportFileAccountsFromPreview(files: { fileId: string, accountId?: string }[]): void {
+        const next: Record<string, string> = {};
+        for (const file of files) {
+            if (file.accountId) {
+                next[file.fileId] = file.accountId;
+            }
+        }
+        importFileAccounts.value = next;
+    }
+
+    function setImportFileAccount(fileId: string, accountId: string): void {
+        importContextVersion.value++;
+        importFileAccounts.value = {
+            ...importFileAccounts.value,
+            [fileId]: accountId,
+        };
+        if (importError.value) {
+            importError.value = '';
+        }
+    }
+
     function getImportFileRange(fileId: string): { start: string; end: string } {
         return importFileRanges.value[fileId] ?? { start: '', end: '' };
     }
 
     function setImportFileRange(fileId: string, field: 'start' | 'end', value: string): void {
+        importContextVersion.value++;
         const current = getImportFileRange(fileId);
         importFileRanges.value = {
             ...importFileRanges.value,
@@ -269,6 +334,7 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
     }
 
     function addImportFiles(files: File[]): void {
+        importContextVersion.value++;
         for (const file of files) {
             importFiles.value.push({
                 fileId: `import-${++importFileSeq}-${Date.now()}`,
@@ -287,6 +353,7 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
     }
 
     function removeImportFile(fileId: string): void {
+        importContextVersion.value++;
         importFiles.value = importFiles.value.filter((f) => f.fileId !== fileId);
         importPreview.value = null;
         importSelectedEventIds.value = [];
@@ -296,6 +363,7 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
     }
 
     function setImportFileKind(fileId: string, kind: ReconciliationSourceKind): void {
+        importContextVersion.value++;
         const entry = importFiles.value.find((f) => f.fileId === fileId);
         if (entry) {
             entry.kind = kind;
@@ -303,6 +371,7 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
     }
 
     function reuploadImportFile(fileId: string, file: File): void {
+        importContextVersion.value++;
         const entry = importFiles.value.find((f) => f.fileId === fileId);
         if (!entry) {
             addImportFiles([file]);
@@ -322,6 +391,7 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
     }
 
     function analyzeImport(): Promise<WorkspaceActionResult> {
+        importContextVersion.value++;
         if (importFiles.value.length === 0) {
             return Promise.resolve({ ok: false, error: '请选择来源文件' });
         }
@@ -331,8 +401,6 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
         importSelectedEventIds.value = [];
         resetImportFileRanges();
         page.value = 0;
-
-        const accountIds = importAccountIds.value.slice();
 
         return services.createReconciliationBatch().then((reply) => {
             const batchId = reply.data?.result?.batchId;
@@ -373,7 +441,12 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
                 if (fileIds.length === 0) {
                     throw { message: '没有上传成功的文件' };
                 }
-                return services.analyzeReconciliationBatch({ batchId, fileIds, accountIds });
+                return services.analyzeReconciliationBatch({
+                    batchId,
+                    fileIds,
+                    accountIds: [],
+                    requireAccountConfirmation: true,
+                });
             }).then((analyzed) => {
                 const rev = analyzed.data?.result?.batchRev;
                 if (!analyzed.data?.success || !rev) {
@@ -390,12 +463,67 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
                 importPreviewRev.value = previewResult.previewRev;
                 importSelectedEventIds.value = defaultImportEventIds(previewResult.events);
                 setImportFileRangesFromPreview(previewResult.files);
+                setImportFileAccountsFromPreview(previewResult.files);
                 importLoading.value = false;
                 go('preview');
                 return { ok: true };
             });
         }).catch((error) => {
             importLoading.value = false;
+            importError.value = errorText(error);
+            return { ok: false, error: importError.value };
+        });
+    }
+
+    function confirmImportAccounts(): Promise<WorkspaceActionResult> {
+        const preview = importPreview.value;
+        const batchId = importBatchId.value;
+        if (!preview || !batchId) {
+            return Promise.resolve({ ok: false, error: 'No import preview is available' });
+        }
+        const files = preview.files.filter((file) => file.status === 'ok');
+        if (files.length === 0) {
+            return Promise.resolve({ ok: false, error: 'No parsed files are available for account confirmation' });
+        }
+        const confirmations = files.map((file) => {
+            const accountId = importFileAccounts.value[file.fileId] || '';
+            const range = getImportFileRange(file.fileId);
+            return { fileId: file.fileId, accountId, start: range.start, end: range.end };
+        });
+        if (confirmations.some((item) => !item.accountId)) {
+            importError.value = '请为每份账单确认账户';
+            return Promise.resolve({ ok: false, error: importError.value });
+        }
+        if (confirmations.some((item) => !isValidFlowRange(item))) {
+            importError.value = '流水开始和结束日期须为 YYYY-MM-DD，且开始日期不能晚于结束日期';
+            return Promise.resolve({ ok: false, error: importError.value });
+        }
+        const owner = ++importLoadingOwner;
+        importLoading.value = true;
+        importError.value = '';
+        return services.confirmReconciliationAccounts({
+            batchId,
+            previewRev: importPreviewRev.value,
+            files: confirmations,
+        }).then((reply) => {
+            const result = reply.data?.result;
+            if (!reply.data?.success || !result) {
+                throw { message: responseError(reply) || '无法确认账户' };
+            }
+            importPreview.value = result;
+            importPreviewRev.value = result.previewRev;
+            importSelectedEventIds.value = defaultImportEventIds(result.events);
+            setImportFileRangesFromPreview(result.files);
+            setImportFileAccountsFromPreview(result.files);
+            if (owner === importLoadingOwner) {
+                importLoading.value = false;
+            }
+            go('entry');
+            return { ok: true };
+        }).catch((error) => {
+            if (owner === importLoadingOwner) {
+                importLoading.value = false;
+            }
             importError.value = errorText(error);
             return { ok: false, error: importError.value };
         });
@@ -434,9 +562,109 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
         });
     }
 
-    function commitImport(): Promise<WorkspaceActionResult> {
+    function commitPayloadKey(batchId: string, previewRev: number, eventIds: string[], fileRanges: { fileId: string; start: string; end: string }[]): string {
+        const sortedEvents = eventIds.slice().sort();
+        const sortedRanges = fileRanges
+            .slice()
+            .sort((a, b) => a.fileId.localeCompare(b.fileId) || a.start.localeCompare(b.start) || a.end.localeCompare(b.end));
+        return JSON.stringify({ batchId, previewRev, eventIds: sortedEvents, fileRanges: sortedRanges });
+    }
+
+    function setPendingCommits(value: PendingCommit[]): void {
+        pendingCommits.value = value;
+        savePendingCommits(value);
+    }
+
+    function addPendingCommit(value: PendingCommit): void {
+        setPendingCommits([...pendingCommits.value, value]);
+    }
+
+    function removePendingCommit(requestId: string, batchId: string): void {
+        setPendingCommits(pendingCommits.value.filter((item) => item.requestId !== requestId || item.batchId !== batchId));
+    }
+
+    async function finishCommit(command: ReconciliationCommand, expectedContextVersion?: number, loadingOwner?: number): Promise<WorkspaceActionResult> {
+        const contextVersion = expectedContextVersion ?? importContextVersion.value;
+        const commandBatchId = command.batchId ?? '';
+        await load();
+        if (contextVersion !== importContextVersion.value ||
+            (importBatchId.value && commandBatchId && importBatchId.value !== commandBatchId) ||
+            (commandBatchId && importBatchId.value !== commandBatchId && importFiles.value.length > 0)) {
+            recoveredCommands.value = [...recoveredCommands.value, command];
+            if (loadingOwner !== undefined && loadingOwner === importLoadingOwner) {
+                importLoading.value = false;
+            }
+            return { ok: true };
+        }
+        importCommand.value = command;
+        importFiles.value = [];
+        importPreview.value = null;
+        importSelectedEventIds.value = [];
+        importBatchId.value = '';
+        importPreviewRev.value = 0;
+        page.value = 0;
+        resetImportFileRanges();
+        if (loadingOwner === undefined || loadingOwner === importLoadingOwner) {
+            importLoading.value = false;
+        }
+        go('result');
+        return { ok: true };
+    }
+
+    async function recoverPendingCommit(rid: string, batchId: string): Promise<ReconciliationCommand | null> {
+        try {
+            const reply = await services.getReconciliationProgress({ requestId: rid, commandId: '' });
+            const command = reply.data?.result;
+            if (!reply.data?.success || !command || command.requestId !== rid || command.batchId !== batchId) {
+                return null;
+            }
+            return await waitForCommand(command);
+        } catch {
+            return null;
+        }
+    }
+
+    async function recoverPendingCommits(): Promise<boolean> {
+        if (pendingRecoveryInFlight || pendingCommits.value.length === 0) {
+            return false;
+        }
+        pendingRecoveryInFlight = true;
+        try {
+            const recoveryContextVersion = importContextVersion.value;
+            let recoveredCommand: ReconciliationCommand | null = null;
+            let recoveredBatchId = '';
+            for (const pending of [...pendingCommits.value]) {
+                const recovered = await recoverPendingCommit(pending.requestId, pending.batchId);
+                if (recovered) {
+                    removePendingCommit(pending.requestId, pending.batchId);
+                    const activeBatchId = importBatchId.value;
+                    const hasActiveContext = !!activeBatchId || importFiles.value.length > 0;
+                    if (!recoveredCommand && (!hasActiveContext || activeBatchId === pending.batchId)) {
+                        recoveredCommand = recovered;
+                        recoveredBatchId = pending.batchId;
+                    } else {
+                        recoveredCommands.value = [...recoveredCommands.value, recovered];
+                    }
+                }
+            }
+            if (recoveredCommand) {
+                const hasActiveContext = !!importBatchId.value || importFiles.value.length > 0;
+                if (!hasActiveContext || importBatchId.value === recoveredBatchId) {
+                    await finishCommit(recoveredCommand, recoveryContextVersion);
+                    return true;
+                }
+                recoveredCommands.value = [...recoveredCommands.value, recoveredCommand];
+                return false;
+            }
+            return false;
+        } finally {
+            pendingRecoveryInFlight = false;
+        }
+    }
+
+    async function commitImport(): Promise<WorkspaceActionResult> {
         if (!importPreview.value || importSelectedEventIds.value.length === 0) {
-            return Promise.resolve({ ok: false, error: '请选择要入账的事件' });
+            return { ok: false, error: '请选择要入账的事件' };
         }
 
         const fileRanges = importPreview.value.files
@@ -448,46 +676,55 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
         const invalidRange = fileRanges.find((range) => !isValidFlowRange(range));
         if (invalidRange) {
             importError.value = '流水开始和结束日期须为 YYYY-MM-DD，且开始日期不能晚于结束日期';
-            return Promise.resolve({ ok: false, error: importError.value });
+            return { ok: false, error: importError.value };
         }
 
+        const batchId = importBatchId.value;
+        const commitContextVersion = importContextVersion.value;
+        const key = commitPayloadKey(batchId, importPreviewRev.value, importSelectedEventIds.value, fileRanges);
+        let pending = pendingCommits.value.find((item) => item.key === key && item.batchId === batchId);
+        if (!pending) {
+            pending = { requestId: requestId(), key, batchId, createdAt: Date.now() };
+            addPendingCommit(pending);
+        }
+        const rid = pending.requestId;
+        const loadingOwner = ++importLoadingOwner;
         importLoading.value = true;
         importError.value = '';
-        const rid = requestId();
 
-        return services.commitReconciliationBatch({
-            requestId: rid,
-            batchId: importBatchId.value,
-            previewRev: importPreviewRev.value,
-            eventIds: importSelectedEventIds.value.slice(),
-            fileRanges,
-        }).then((reply) => {
+        try {
+            const reply = await services.commitReconciliationBatch({
+                requestId: rid,
+                batchId,
+                previewRev: importPreviewRev.value,
+                eventIds: importSelectedEventIds.value.slice(),
+                fileRanges,
+            });
             const command = reply.data?.result;
             if (!reply.data?.success || !command) {
                 throw { message: responseError(reply) || '提交失败' };
             }
-            return waitForCommand(command);
-        }).then(async (command) => {
-            importCommand.value = command;
-            await load();
-            importFiles.value = [];
-            importPreview.value = null;
-            importSelectedEventIds.value = [];
-            importBatchId.value = '';
-            importPreviewRev.value = 0;
-            page.value = 0;
-            resetImportFileRanges();
-            importLoading.value = false;
-            go('result');
-            return { ok: true };
-        }).catch((error) => {
-            importLoading.value = false;
-            importError.value = errorText(error);
-            return { ok: false, error: importError.value };
-        });
+            const finished = await waitForCommand(command);
+            removePendingCommit(rid, batchId);
+            return await finishCommit(finished, commitContextVersion, loadingOwner);
+        } catch (error) {
+            // The request may have reached the server even when the response was
+            // lost. Query the original request id before allowing a new attempt.
+            const recovered = await recoverPendingCommit(rid, batchId);
+            if (recovered) {
+                removePendingCommit(rid, batchId);
+                return await finishCommit(recovered, commitContextVersion, loadingOwner);
+            }
+            if (loadingOwner === importLoadingOwner && commitContextVersion === importContextVersion.value) {
+                importLoading.value = false;
+                importError.value = errorText(error);
+            }
+            return { ok: false, error: errorText(error) };
+        }
     }
 
     function clearImportFlow(): void {
+        importContextVersion.value++;
         importFiles.value = [];
         importPreview.value = null;
         importSelectedEventIds.value = [];
@@ -656,12 +893,13 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
         filterAccount, channelFilter, verifyFilter, sourceFilter, categoryFilter, batchFilter, eventMode,
         accountIndex, reviewTab, statsTab, investTab, savedFilter,
         importFiles, importBatchId, importPreviewRev, importPreview, importSelectedEventIds,
-        importLoading, importError, importCommand, importAccountIds, importFileRanges, page, pageSize,
+        importLoading, importError, importCommand, recoveredCommands, importAccountIds, importFileAccounts, importFileRanges, page, pageSize,
         meta, view, state, currentAccount, currentStatement,
         go, load, setPeriod, shiftCurrentPeriod, resetPeriod, setStatsRange,
         addImportFiles, removeImportFile, setImportFileKind, reuploadImportFile,
         getImportFileRange, setImportFileRange,
-        analyzeImport, toggleImportEvent, selectAllImportEvents, clearImportSelection, commitImport, clearImportFlow,
+        setImportFileAccount, analyzeImport, confirmImportAccounts,
+        toggleImportEvent, selectAllImportEvents, clearImportSelection, commitImport, clearImportFlow,
         resume, retryAll, resolveConflict, editCategory,
         setAnchor, previewOpening, confirmOpening, applyBase,
         loadUndoPreview, undoBatch, reopenBatch,

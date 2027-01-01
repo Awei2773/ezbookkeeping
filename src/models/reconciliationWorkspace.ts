@@ -1,7 +1,7 @@
 // 多源对账工作台（演示 / 前端 mock 模式）视图模型。
 // 金额均以分计；时间为 2026 年 3 月内的日号（date 为 1..31）。
 
-export type WorkspaceScreen = 'home' | 'transactions' | 'import' | 'preview' | 'result' | 'review'
+export type WorkspaceScreen = 'home' | 'transactions' | 'import' | 'preview' | 'entry' | 'result' | 'review'
     | 'accounts' | 'statement' | 'coverage' | 'stats' | 'batches' | 'invest' | 'settings';
 
 export type WorkspaceChannel = 'wechat' | 'alipay' | 'bank' | 'manual';

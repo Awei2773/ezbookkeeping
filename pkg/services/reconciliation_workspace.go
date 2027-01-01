@@ -9,35 +9,40 @@ import (
 	"time"
 
 	"github.com/mayswind/ezbookkeeping/pkg/core"
+	"github.com/mayswind/ezbookkeeping/pkg/datastore"
 	"github.com/mayswind/ezbookkeeping/pkg/errs"
 	"github.com/mayswind/ezbookkeeping/pkg/models"
 	rc "github.com/mayswind/ezbookkeeping/pkg/reconciliation"
+	"github.com/mayswind/ezbookkeeping/pkg/uuid"
 )
 
 var cstLocation = time.FixedZone("CST", 8*3600)
 
 type workspaceData struct {
-	period        string
-	year          int
-	month         int
-	lastDay       int
-	accounts      []*models.Account
-	accountIndex  map[int64]int
-	categories    map[int64]*models.TransactionCategory
-	transactions  []*models.Transaction
-	postings      []*models.ReconciliationPostedEvent
-	postingByTx   map[int64]*models.ReconciliationPostedEvent
-	batches       []*models.ReconciliationBatch
-	batchSeq      map[string]int32
-	files         []*models.ReconciliationFile
-	anchors       map[int64]*models.ReconciliationAnchor
-	baselines     map[int64]*models.ReconciliationBaseline
-	reviewItems   []*models.ReconciliationReviewItem
-	rows          []*models.ReconciliationWorkspaceRow
-	rowsByAccount map[int64][]*models.ReconciliationWorkspaceRow
-	categoryNames map[int64]string
-	coverage      map[int64]rc.CoverageResult
-	coverageFiles map[int64][]string
+	period          string
+	year            int
+	month           int
+	lastDay         int
+	accounts        []*models.Account
+	accountIndex    map[int64]int
+	categories      map[int64]*models.TransactionCategory
+	transactions    []*models.Transaction
+	postings        []*models.ReconciliationPostedEvent
+	postingByTx     map[int64]*models.ReconciliationPostedEvent
+	batches         []*models.ReconciliationBatch
+	batchSeq        map[string]int32
+	files           []*models.ReconciliationFile
+	anchors         map[string]*models.ReconciliationAnchor
+	baselines       map[string]*models.ReconciliationBaseline
+	baselineList    map[int64][]*models.ReconciliationBaseline
+	baselineHistory map[int64][]*models.ReconciliationBaselineHistory
+	reviewItems     []*models.ReconciliationReviewItem
+	rows            []*models.ReconciliationWorkspaceRow
+	rowsByAccount   map[int64][]*models.ReconciliationWorkspaceRow
+	categoryNames   map[int64]string
+	coverage        map[int64]rc.CoverageResult
+	coverageFiles   map[int64][]string
+	reopened        map[string]bool
 }
 
 var reconciliationNow = time.Now
@@ -58,6 +63,43 @@ func accountKindName(account *models.Account) string {
 		return "bank"
 	default:
 		return "other"
+	}
+}
+
+// fundingAccountKind is the account kind used to resolve actual funding
+// components. Cash is deliberately not a bank account.
+func fundingAccountKind(account *models.Account) string {
+	switch account.Category {
+	case models.ACCOUNT_CATEGORY_CREDIT_CARD:
+		return "credit"
+	case models.ACCOUNT_CATEGORY_INVESTMENT:
+		return "investment"
+	case models.ACCOUNT_CATEGORY_VIRTUAL:
+		return "wallet"
+	case models.ACCOUNT_CATEGORY_CHECKING_ACCOUNT, models.ACCOUNT_CATEGORY_SAVINGS_ACCOUNT, models.ACCOUNT_CATEGORY_CERTIFICATE_OF_DEPOSIT:
+		return "bank"
+	default:
+		return "other"
+	}
+}
+
+func sourceKindAcceptsAccount(kind string, account *models.Account) bool {
+	if account == nil || account.Deleted || account.Type != models.ACCOUNT_TYPE_SINGLE_ACCOUNT {
+		return false
+	}
+	switch kind {
+	case rc.SourceKindSavings:
+		return account.Category == models.ACCOUNT_CATEGORY_CHECKING_ACCOUNT ||
+			account.Category == models.ACCOUNT_CATEGORY_SAVINGS_ACCOUNT ||
+			account.Category == models.ACCOUNT_CATEGORY_CERTIFICATE_OF_DEPOSIT
+	case rc.SourceKindCard:
+		return account.Category == models.ACCOUNT_CATEGORY_CREDIT_CARD
+	case rc.SourceKindWechat:
+		return account.Category == models.ACCOUNT_CATEGORY_VIRTUAL
+	case rc.SourceKindAlipay:
+		return account.Category == models.ACCOUNT_CATEGORY_VIRTUAL
+	default:
+		return false
 	}
 }
 
@@ -131,32 +173,39 @@ func (s *ReconciliationService) loadWorkspaceRange(c core.Context, uid int64, st
 	if err = db.NewSession(c).Where("uid=?", uid).Find(&baselines); err != nil {
 		return nil, fmt.Errorf("load baselines: %w", err)
 	}
+	var baselineHistory []*models.ReconciliationBaselineHistory
+	if err = db.NewSession(c).Where("uid=?", uid).OrderBy("created_unix_time asc, history_id asc").Find(&baselineHistory); err != nil {
+		return nil, fmt.Errorf("load baseline history: %w", err)
+	}
 	var reviewItems []*models.ReconciliationReviewItem
 	if err = db.NewSession(c).Where("uid=?", uid).OrderBy("event_index asc, created_unix_time asc").Find(&reviewItems); err != nil {
 		return nil, fmt.Errorf("load review items: %w", err)
 	}
 
 	data := &workspaceData{
-		period:        period,
-		year:          year,
-		month:         month,
-		lastDay:       rc.DaysInMonth(period),
-		accounts:      accounts,
-		accountIndex:  make(map[int64]int),
-		categories:    make(map[int64]*models.TransactionCategory),
-		transactions:  transactions,
-		postings:      postings,
-		postingByTx:   make(map[int64]*models.ReconciliationPostedEvent),
-		batches:       batches,
-		batchSeq:      make(map[string]int32),
-		files:         files,
-		anchors:       make(map[int64]*models.ReconciliationAnchor),
-		baselines:     make(map[int64]*models.ReconciliationBaseline),
-		reviewItems:   reviewItems,
-		rowsByAccount: make(map[int64][]*models.ReconciliationWorkspaceRow),
-		categoryNames: make(map[int64]string),
-		coverage:      make(map[int64]rc.CoverageResult),
-		coverageFiles: make(map[int64][]string),
+		period:          period,
+		year:            year,
+		month:           month,
+		lastDay:         rc.DaysInMonth(period),
+		accounts:        accounts,
+		accountIndex:    make(map[int64]int),
+		categories:      make(map[int64]*models.TransactionCategory),
+		transactions:    transactions,
+		postings:        postings,
+		postingByTx:     make(map[int64]*models.ReconciliationPostedEvent),
+		batches:         batches,
+		batchSeq:        make(map[string]int32),
+		files:           files,
+		anchors:         make(map[string]*models.ReconciliationAnchor),
+		baselines:       make(map[string]*models.ReconciliationBaseline),
+		baselineList:    make(map[int64][]*models.ReconciliationBaseline),
+		baselineHistory: make(map[int64][]*models.ReconciliationBaselineHistory),
+		reviewItems:     reviewItems,
+		rowsByAccount:   make(map[int64][]*models.ReconciliationWorkspaceRow),
+		categoryNames:   make(map[int64]string),
+		coverage:        make(map[int64]rc.CoverageResult),
+		coverageFiles:   make(map[int64][]string),
+		reopened:        make(map[string]bool),
 	}
 	for index, account := range accounts {
 		data.accountIndex[account.AccountId] = index
@@ -171,12 +220,21 @@ func (s *ReconciliationService) loadWorkspaceRange(c core.Context, uid int64, st
 		data.batchSeq[batch.BatchId] = batch.Seq
 	}
 	for _, anchor := range anchors {
-		data.anchors[anchor.AccountId] = anchor
+		data.anchors[baselinePeriodKey(anchor.AccountId, anchor.Period)] = anchor
 	}
 	for _, baseline := range baselines {
-		data.baselines[baseline.AccountId] = baseline
+		data.baselines[baselinePeriodKey(baseline.AccountId, baseline.Period)] = baseline
+		data.baselineList[baseline.AccountId] = append(data.baselineList[baseline.AccountId], baseline)
+	}
+	for _, historyRecord := range baselineHistory {
+		if historyRecord != nil {
+			data.baselineHistory[historyRecord.AccountId] = append(data.baselineHistory[historyRecord.AccountId], historyRecord)
+		}
 	}
 	for _, posting := range postings {
+		if postingStatus(posting) == "reopened" {
+			data.reopened[posting.EventId] = true
+		}
 		if !isActivePosting(posting) {
 			continue
 		}
@@ -210,12 +268,12 @@ func (s *ReconciliationService) loadWorkspaceRange(c core.Context, uid int64, st
 			categoryName = "待分类"
 		}
 		kind := "支出"
-		if transaction.Type == models.TRANSACTION_DB_TYPE_INCOME {
+		if posting != nil && strings.Contains(transaction.Comment, "退款") {
+			kind = "退款"
+		} else if transaction.Type == models.TRANSACTION_DB_TYPE_INCOME {
 			kind = "收入"
 		} else if transaction.Type == models.TRANSACTION_DB_TYPE_TRANSFER_OUT || transaction.Type == models.TRANSACTION_DB_TYPE_TRANSFER_IN {
 			kind = "转账"
-		} else if posting != nil && strings.Contains(transaction.Comment, "退款") {
-			kind = "退款"
 		}
 		channel := "manual"
 		source := "手工记录"
@@ -399,12 +457,131 @@ func (d *workspaceData) afterPeriodNet(accountId int64) int64 {
 	return net
 }
 
+// netBeforePeriod sums all ordinary transactions of an account whose local
+// booking date is before the first day of the period. Balance modifications are
+// not ordinary transactions, so they never appear in this net.
+func (d *workspaceData) netBeforePeriod(accountId int64, period string) int64 {
+	periodStart := period + "-01"
+	var net int64
+	for _, transaction := range d.accountTransactions(accountId) {
+		offset := int(transaction.TimezoneUtcOffset)
+		if offset == 0 {
+			offset = reconciliationTimezoneOffset
+		}
+		day := time.Unix(transaction.TransactionTime/1000, 0).In(time.FixedZone("local", offset*60)).Format("2006-01-02")
+		if day >= periodStart {
+			continue
+		}
+		if amount, ok := signedTransactionAmount(transaction); ok {
+			net += amount
+		}
+	}
+	return net
+}
+
+func nextReconciliationPeriod(period string) string {
+	parsed, err := time.Parse("2006-01", period)
+	if err != nil {
+		return ""
+	}
+	return parsed.AddDate(0, 1, 0).Format("2006-01")
+}
+
+func accountActivationPeriod(account *models.Account, transactions []*models.Transaction) string {
+	period := ""
+	if account != nil && account.CreatedUnixTime > 0 {
+		period = time.Unix(account.CreatedUnixTime, 0).In(cstLocation).Format("2006-01")
+	}
+	if account == nil {
+		return period
+	}
+	for _, transaction := range transactions {
+		if transaction == nil || transaction.AccountId != account.AccountId {
+			continue
+		}
+		offset := int(transaction.TimezoneUtcOffset)
+		if offset == 0 {
+			offset = reconciliationTimezoneOffset
+		}
+		transactionPeriod := time.Unix(transaction.TransactionTime/1000, 0).In(time.FixedZone("local", offset*60)).Format("2006-01")
+		if period == "" || transactionPeriod < period {
+			period = transactionPeriod
+		}
+	}
+	if period == "" {
+		period = currentPeriod()
+	}
+	return period
+}
+
+func historyCoverageComplete(accountId int64, activationPeriod string, endPeriod string, ranges []rc.CoverageRange) bool {
+	if activationPeriod == "" {
+		return false
+	}
+	if activationPeriod > endPeriod {
+		return true
+	}
+	for period := activationPeriod; period != "" && period <= endPeriod; period = nextReconciliationPeriod(period) {
+		coverage := rc.ComputeCoverage(period, accountId, ranges)
+		if coverage.Status == "missing" || len(coverage.Gaps) > 0 {
+			return false
+		}
+	}
+	return true
+}
+
+func (d *workspaceData) coverageRangesForAllFiles() []rc.CoverageRange {
+	ranges := make([]rc.CoverageRange, 0)
+	for _, file := range d.files {
+		if file == nil || file.AccountId <= 0 || file.Status != "ok" || !file.Committed || file.RangeStart == "" || file.RangeEnd == "" {
+			continue
+		}
+		ranges = append(ranges, rc.CoverageRange{AccountId: file.AccountId, Start: file.RangeStart, End: file.RangeEnd, RowCount: int(file.RowCount)})
+	}
+	return ranges
+}
+
+func (d *workspaceData) accountHistoryCoverageComplete(account *models.Account) bool {
+	if account == nil {
+		return false
+	}
+	activation := accountActivationPeriod(account, d.transactions)
+	return historyCoverageComplete(account.AccountId, activation, d.period, d.coverageRangesForAllFiles())
+}
+
+func accountHistoryCoverageCompleteInSession(sess datastore.DatabaseSession, uid int64, account *models.Account, period string) (bool, error) {
+	if account == nil {
+		return false, nil
+	}
+	var transactions []*models.Transaction
+	if err := sess.Where("uid=? AND deleted=? AND account_id=?", uid, false, account.AccountId).Find(&transactions); err != nil {
+		return false, err
+	}
+	var files []*models.ReconciliationFile
+	if err := sess.Where("uid=?", uid).Find(&files); err != nil {
+		return false, err
+	}
+	ranges := make([]rc.CoverageRange, 0)
+	for _, file := range files {
+		if file == nil || file.AccountId <= 0 || file.Status != "ok" || !file.Committed || file.RangeStart == "" || file.RangeEnd == "" {
+			continue
+		}
+		ranges = append(ranges, rc.CoverageRange{AccountId: file.AccountId, Start: file.RangeStart, End: file.RangeEnd, RowCount: int(file.RowCount)})
+	}
+	activation := accountActivationPeriod(account, transactions)
+	return historyCoverageComplete(account.AccountId, activation, period, ranges), nil
+}
+
 func (d *workspaceData) accountRows(accountId int64) []*models.ReconciliationWorkspaceRow {
 	return d.rowsByAccount[accountId]
 }
 
 func (d *workspaceData) accountAnchor(accountId int64) *int64 {
-	if anchor, exists := d.anchors[accountId]; exists && anchor.Period == d.period {
+	return d.anchorForPeriod(accountId, d.period)
+}
+
+func (d *workspaceData) anchorForPeriod(accountId int64, period string) *int64 {
+	if anchor, exists := d.anchors[baselinePeriodKey(accountId, period)]; exists {
 		value := anchor.Amount
 		return &value
 	}
@@ -412,8 +589,21 @@ func (d *workspaceData) accountAnchor(accountId int64) *int64 {
 }
 
 func (d *workspaceData) accountBase(accountId int64) *int64 {
-	if baseline, exists := d.baselines[accountId]; exists && baseline.Period == d.period {
+	if baseline, exists := d.baselines[baselinePeriodKey(accountId, d.period)]; exists {
 		value := baseline.Amount
+		return &value
+	}
+	var latest *models.ReconciliationBaseline
+	for _, baseline := range d.baselineList[accountId] {
+		if baseline == nil || baseline.Period > d.period {
+			continue
+		}
+		if latest == nil || baseline.Period > latest.Period {
+			latest = baseline
+		}
+	}
+	if latest != nil {
+		value := latest.Amount
 		return &value
 	}
 	return nil
@@ -567,6 +757,10 @@ func pointerInt64(value int64) *int64 {
 	return &value
 }
 
+func baselinePeriodKey(accountId int64, period string) string {
+	return strconv.FormatInt(accountId, 10) + "|" + period
+}
+
 func (s *ReconciliationService) GetWorkspaceCoverage(c core.Context, uid int64, period string) ([]*models.ReconciliationWorkspaceCoverageView, error) {
 	data, err := s.loadWorkspace(c, uid, period)
 	if err != nil {
@@ -618,7 +812,7 @@ func (s *ReconciliationService) buildStatement(data *workspaceData, account *mod
 	}
 	var running *int64
 	if base != nil {
-		value := *base
+		value := *base + data.netBeforePeriod(account.AccountId, data.period)
 		running = &value
 	}
 	var plus, minus int64
@@ -632,12 +826,13 @@ func (s *ReconciliationService) buildStatement(data *workspaceData, account *mod
 		}
 		if running != nil {
 			*running += row.Amount
-			row.RunningBalance = running
+			runningCopy := *running
+			row.RunningBalance = &runningCopy
 		}
 	}
 	blocked := data.accountHasPendingReview(account.AccountId)
 	var calc *int64
-	if len(gaps) == 0 && anchor != nil && cut <= data.lastDay {
+	if anchor != nil && cut <= data.lastDay {
 		value := *anchor - plus + minus
 		calc = &value
 	}
@@ -647,8 +842,8 @@ func (s *ReconciliationService) buildStatement(data *workspaceData, account *mod
 		delta = &value
 	}
 	var suggestion *int64
-	if anchor != nil && len(gaps) == 0 && !blocked {
-		value := *anchor - net
+	if anchor != nil && len(gaps) == 0 && !blocked && data.accountHistoryCoverageComplete(account) {
+		value := *anchor - net - data.netBeforePeriod(account.AccountId, data.period)
 		suggestion = &value
 	}
 	actionKey := "match"
@@ -665,16 +860,74 @@ func (s *ReconciliationService) buildStatement(data *workspaceData, account *mod
 		actionKey = "delta"
 	}
 	history := make([]*models.ReconciliationWorkspaceOpeningHistory, 0)
-	if baseline, exists := data.baselines[account.AccountId]; exists {
-		old := baseline.Amount
-		history = append(history, &models.ReconciliationWorkspaceOpeningHistory{
-			AccountIndex: data.accountIndex[account.AccountId],
-			Value:        baseline.Amount,
-			Old:          nil,
-			Reason:       baseline.Reason,
-			Anchor:       anchor,
+	historyRecords := data.baselineHistory[account.AccountId]
+	if len(historyRecords) > 0 {
+		type historyEntry struct {
+			period string
+			entry  *models.ReconciliationWorkspaceOpeningHistory
+		}
+		entries := make([]historyEntry, 0, len(historyRecords))
+		coveredPeriods := make(map[string]bool)
+		for _, historyRecord := range historyRecords {
+			if historyRecord == nil {
+				continue
+			}
+			coveredPeriods[historyRecord.Period] = true
+			old := historyRecord.PreviousAmount
+			var historyAnchor *int64
+			if historyRecord.HasAnchor {
+				value := historyRecord.AnchorAmount
+				historyAnchor = &value
+			} else {
+				historyAnchor = data.anchorForPeriod(account.AccountId, historyRecord.Period)
+			}
+			entries = append(entries, historyEntry{period: historyRecord.Period, entry: &models.ReconciliationWorkspaceOpeningHistory{
+				AccountIndex: data.accountIndex[account.AccountId],
+				Value:        historyRecord.Amount,
+				Old:          &old,
+				Reason:       historyRecord.Reason,
+				Anchor:       historyAnchor,
+			}})
+		}
+		// Preserve pre-history-table baselines for periods without a new record.
+		for _, baseline := range data.baselineList[account.AccountId] {
+			if baseline == nil || coveredPeriods[baseline.Period] {
+				continue
+			}
+			entries = append(entries, historyEntry{period: baseline.Period, entry: &models.ReconciliationWorkspaceOpeningHistory{
+				AccountIndex: data.accountIndex[account.AccountId],
+				Value:        baseline.Amount,
+				Old:          nil,
+				Reason:       baseline.Reason,
+				Anchor:       data.anchorForPeriod(account.AccountId, baseline.Period),
+			}})
+		}
+		sort.SliceStable(entries, func(i, j int) bool {
+			return entries[i].period < entries[j].period
 		})
-		_ = old
+		for _, item := range entries {
+			history = append(history, item.entry)
+		}
+	} else {
+		accountBaselines := append([]*models.ReconciliationBaseline(nil), data.baselineList[account.AccountId]...)
+		sort.SliceStable(accountBaselines, func(i, j int) bool {
+			return accountBaselines[i].Period < accountBaselines[j].Period
+		})
+		var previousBaseline *int64
+		for _, baseline := range accountBaselines {
+			if baseline == nil {
+				continue
+			}
+			history = append(history, &models.ReconciliationWorkspaceOpeningHistory{
+				AccountIndex: data.accountIndex[account.AccountId],
+				Value:        baseline.Amount,
+				Old:          previousBaseline,
+				Reason:       baseline.Reason,
+				Anchor:       data.anchorForPeriod(account.AccountId, baseline.Period),
+			})
+			value := baseline.Amount
+			previousBaseline = &value
+		}
 	}
 	afterRows := make([]*models.ReconciliationWorkspaceStatementAfterRow, 0)
 	periodEnd := fmt.Sprintf("%s-%02d", data.period, data.lastDay)
@@ -758,7 +1011,7 @@ func (s *ReconciliationService) buildReviewView(data *workspaceData) *models.Rec
 			EventId:   item.EventId,
 			Name:      item.Name,
 			DependsOn: -1,
-			CanResume: true,
+			CanResume: item.Kind == "deferred" || data.reopened[item.EventId],
 		})
 	}
 	for _, row := range data.rows {
@@ -900,10 +1153,19 @@ func (s *ReconciliationService) GetWorkspaceBatches(c core.Context, uid int64) (
 			return nil, previewErr
 		}
 		if hasPreview {
+			var eventRecords []*models.ReconciliationEvent
+			if findErr := db.NewSession(c).Where("uid=? AND batch_id=? AND rev=?", uid, batch.BatchId, previewRecord.Rev).Find(&eventRecords); findErr != nil {
+				return nil, findErr
+			}
+			for _, eventRecord := range eventRecords {
+				if eventRecord != nil {
+					names[eventRecord.EventId] = eventRecord.Name
+				}
+			}
 			preview := &models.ReconciliationPreviewResponse{}
 			if json.Unmarshal([]byte(previewRecord.Data), preview) == nil {
 				for _, event := range preview.Events {
-					if event != nil {
+					if event != nil && names[event.EventId] == "" {
 						names[event.EventId] = event.Name
 					}
 				}
@@ -1133,8 +1395,13 @@ func (s *ReconciliationService) openingPreview(c core.Context, uid int64, accoun
 	if account == nil {
 		return nil, errs.ErrReconciliationAccountNotFound
 	}
-	coverage := rc.ComputeCoverage(period, accountId, s.coverageRangesForAccount(c, uid, accountId))
+	ranges := s.coverageRangesForAccount(c, uid, accountId)
+	coverage := rc.ComputeCoverage(period, accountId, ranges)
 	if len(coverage.Gaps) > 0 || coverage.Status == "missing" {
+		return nil, errs.ErrReconciliationBlocked
+	}
+	activationPeriod := accountActivationPeriod(account, data.transactions)
+	if !historyCoverageComplete(accountId, activationPeriod, period, ranges) {
 		return nil, errs.ErrReconciliationBlocked
 	}
 	if data.accountHasPendingReview(accountId) {
@@ -1145,7 +1412,7 @@ func (s *ReconciliationService) openingPreview(c core.Context, uid int64, accoun
 		return nil, errs.ErrReconciliationBlocked
 	}
 	net := data.currentMonthNet(accountId)
-	suggestion := *anchor - net
+	suggestion := *anchor - net - data.netBeforePeriod(accountId, period)
 	base := data.accountBase(accountId)
 	end := data.accountEnd(account)
 	current := account.Balance
@@ -1163,11 +1430,98 @@ func (s *ReconciliationService) openingPreview(c core.Context, uid int64, accoun
 		Current:      &current,
 		AffectedRows: affectedRows,
 	}
+	baselineRows, baselineErr := queryNativeBaselineRows(s.UserDataDB(uid).NewSession(c), uid, accountId)
+	if baselineErr != nil {
+		return nil, baselineErr
+	}
+	preview.NativeBaselineFingerprint = nativeBaselineFingerprint(account, baselineRows)
 	if preview.Gaps == nil {
 		preview.Gaps = [][2]int{}
 	}
 	preview.PreviewVersion = openingPreviewVersion(preview)
 	return preview, nil
+}
+
+// openingPreviewVersionInSession recomputes the version-bearing opening state
+// from the current transaction session. ConfirmOpening uses it so concurrent
+// date/category/amount edits that leave the account balance unchanged still
+// invalidate a stale proposal.
+func (s *ReconciliationService) openingPreviewVersionInSession(sess datastore.DatabaseSession, uid int64, account *models.Account, period string) (string, error) {
+	if account == nil {
+		return "", errs.ErrReconciliationAccountNotFound
+	}
+	var transactions []*models.Transaction
+	if err := sess.Where("uid=? AND deleted=? AND account_id=?", uid, false, account.AccountId).Find(&transactions); err != nil {
+		return "", err
+	}
+	periodStart := period + "-01"
+	nextPeriod := nextReconciliationPeriod(period)
+	var currentMonthNet, priorNet, afterPeriodNet int64
+	affectedRows := 0
+	for _, transaction := range transactions {
+		if transaction == nil {
+			continue
+		}
+		offset := int(transaction.TimezoneUtcOffset)
+		if offset == 0 {
+			offset = reconciliationTimezoneOffset
+		}
+		day := time.Unix(transaction.TransactionTime/1000, 0).In(time.FixedZone("local", offset*60)).Format("2006-01-02")
+		amount, ok := signedTransactionAmount(transaction)
+		if !ok {
+			continue
+		}
+		if day < periodStart {
+			priorNet += amount
+			continue
+		}
+		if nextPeriod != "" && day >= nextPeriod+"-01" {
+			afterPeriodNet += amount
+			continue
+		}
+		currentMonthNet += amount
+		affectedRows++
+	}
+	anchor := &models.ReconciliationAnchor{}
+	hasAnchor, err := sess.Where("uid=? AND account_id=? AND period=?", uid, account.AccountId, period).Get(anchor)
+	if err != nil {
+		return "", err
+	}
+	var anchorValue *int64
+	suggestion := int64(0)
+	if hasAnchor {
+		value := anchor.Amount
+		anchorValue = &value
+		suggestion = value - currentMonthNet - priorNet
+	}
+	baseline := &models.ReconciliationBaseline{}
+	hasBaseline, err := sess.Where("uid=? AND account_id=? AND period<=?", uid, account.AccountId, period).OrderBy("period desc").Limit(1).Get(baseline)
+	if err != nil {
+		return "", err
+	}
+	var base *int64
+	if hasBaseline {
+		value := baseline.Amount
+		base = &value
+	}
+	current := account.Balance
+	end := current - afterPeriodNet
+	baselineRows, err := queryNativeBaselineRows(sess, uid, account.AccountId)
+	if err != nil {
+		return "", err
+	}
+	preview := &models.ReconciliationOpeningPreview{
+		AccountId:                 strconv.FormatInt(account.AccountId, 10),
+		Period:                    period,
+		Base:                      base,
+		Suggestion:                suggestion,
+		Anchor:                    anchorValue,
+		End:                       &end,
+		Current:                   &current,
+		AffectedRows:              affectedRows,
+		NativeBaselineFingerprint: nativeBaselineFingerprint(account, baselineRows),
+	}
+	return openingPreviewVersion(preview), nil
 }
 
 func (s *ReconciliationService) coverageRangesForAccount(c core.Context, uid int64, accountId int64) []rc.CoverageRange {
@@ -1186,9 +1540,39 @@ func (s *ReconciliationService) coverageRangesForAccount(c core.Context, uid int
 }
 
 func openingPreviewVersion(preview *models.ReconciliationOpeningPreview) string {
-	payload := fmt.Sprintf("%s|%s|%d|%d|%d|%d|%d|%d", preview.AccountId, preview.Period, derefInt64(preview.Base), preview.Suggestion, derefInt64(preview.Anchor), derefInt64(preview.End), derefInt64(preview.Current), preview.AffectedRows)
+	payload := fmt.Sprintf("%s|%s|%d|%d|%d|%d|%d|%d|%s", preview.AccountId, preview.Period, derefInt64(preview.Base), preview.Suggestion, derefInt64(preview.Anchor), derefInt64(preview.End), derefInt64(preview.Current), preview.AffectedRows, preview.NativeBaselineFingerprint)
 	sum := reconcileSha256([]byte(payload))
 	return "v" + sum[:16]
+}
+
+func queryNativeBaselineRows(sess datastore.DatabaseSession, uid int64, accountId int64) ([]*models.Transaction, error) {
+	var rows []*models.Transaction
+	err := sess.Where("uid=? AND deleted=? AND account_id=? AND type=?",
+		uid, false, accountId, models.TRANSACTION_DB_TYPE_MODIFY_BALANCE).
+		OrderBy("transaction_id asc").Find(&rows)
+	return rows, err
+}
+
+func nativeBaselineFingerprint(account *models.Account, rows []*models.Transaction) string {
+	if account == nil {
+		return ""
+	}
+	parts := []string{
+		strconv.FormatInt(account.AccountId, 10),
+		strconv.FormatInt(account.Balance, 10),
+		strconv.FormatInt(account.UpdatedUnixTime, 10),
+	}
+	for _, row := range rows {
+		if row == nil {
+			continue
+		}
+		parts = append(parts,
+			strconv.FormatInt(row.TransactionId, 10),
+			strconv.FormatInt(row.Amount, 10),
+			strconv.FormatInt(row.RelatedAccountAmount, 10),
+			strconv.FormatInt(row.UpdatedUnixTime, 10))
+	}
+	return reconcileSha256([]byte(strings.Join(parts, "|")))
 }
 
 func derefInt64(value *int64) int64 {
@@ -1225,7 +1609,16 @@ func (s *ReconciliationService) ConfirmOpening(c core.Context, uid int64, req *m
 	if err != nil {
 		return false, errs.ErrReconciliationAccountNotFound
 	}
+	// Native transaction writers take the same per-account lock; hold it
+	// through the final confirmation transaction.
+	unlockAccount := lockReconciliationAccounts(uid, accountId)
+	defer unlockAccount()
 	requestHash := reconcileSha256([]byte(fmt.Sprintf("%d|%s|%s|%d", accountId, req.Period, req.PreviewVersion, req.Baseline)))
+	if used, usedErr := s.requestIdUsedByOtherOperation(c, uid, req.RequestId, "opening-request:"); usedErr != nil {
+		return false, usedErr
+	} else if used {
+		return false, errs.ErrReconciliationRequestConflict
+	}
 	if raw, exists, settingErr := s.getSetting(c, uid, "opening-request:"+req.RequestId); settingErr == nil && exists {
 		if raw != requestHash {
 			return false, errs.ErrReconciliationRequestConflict
@@ -1241,33 +1634,184 @@ func (s *ReconciliationService) ConfirmOpening(c core.Context, uid int64, req *m
 	}
 	db := s.UserDataDB(uid)
 	now := s.now()
-	existing := &models.ReconciliationBaseline{}
-	has, err := db.NewSession(c).Where("uid=? AND account_id=? AND period=?", uid, accountId, req.Period).Get(existing)
-	if err != nil {
-		return false, err
-	}
-	if has {
-		existing.Amount = req.Baseline
-		existing.Reason = truncateRunes(req.Reason, 512)
-		existing.UpdatedUnixTime = now
-		_, err = db.NewSession(c).Cols("amount", "reason", "updated_unix_time").Where("uid=? AND baseline_id=?", uid, existing.BaselineId).Update(existing)
-	} else {
-		baseline := &models.ReconciliationBaseline{
-			BaselineId:      s.generateId("baseline"),
+	err = db.DoTransaction(c, func(sess datastore.DatabaseSession) error {
+		// Serialize opening correction per account even across service instances.
+		// Native transaction writers take the same database row lock.
+		if lockErr := lockReconciliationAccountRowsInSession(sess, uid, []int64{accountId}, now, supportsReconciliationRowLocking()); lockErr != nil {
+			return lockErr
+		}
+		account := &models.Account{}
+		hasAccount, accountErr := sess.Where("uid=? AND deleted=? AND account_id=?", uid, false, accountId).Get(account)
+		if accountErr != nil {
+			return accountErr
+		}
+		if !hasAccount || account.Hidden || account.Type != models.ACCOUNT_TYPE_SINGLE_ACCOUNT {
+			return errs.ErrReconciliationConflict
+		}
+		var balanceRows []*models.Transaction
+		if balanceErr := sess.Where("uid=? AND deleted=? AND account_id=? AND type=?",
+			uid, false, accountId, models.TRANSACTION_DB_TYPE_MODIFY_BALANCE).Find(&balanceRows); balanceErr != nil {
+			return balanceErr
+		}
+		if len(balanceRows) > 1 {
+			return errs.ErrReconciliationConflict
+		}
+		if nativeBaselineFingerprint(account, balanceRows) != preview.NativeBaselineFingerprint {
+			return errs.ErrReconciliationPreviewStale
+		}
+		recomputedVersion, versionErr := s.openingPreviewVersionInSession(sess, uid, account, req.Period)
+		if versionErr != nil {
+			return versionErr
+		}
+		if recomputedVersion != req.PreviewVersion {
+			return errs.ErrReconciliationPreviewStale
+		}
+		coverageComplete, coverageErr := accountHistoryCoverageCompleteInSession(sess, uid, account, req.Period)
+		if coverageErr != nil {
+			return coverageErr
+		}
+		if !coverageComplete {
+			return errs.ErrReconciliationBlocked
+		}
+		var baselineRow *models.Transaction
+		oldContribution := int64(0)
+		if len(balanceRows) == 1 {
+			baselineRow = balanceRows[0]
+			oldContribution = baselineRow.RelatedAccountAmount
+			if oldContribution == 0 && baselineRow.Amount != 0 {
+				oldContribution = baselineRow.Amount
+			}
+			earlierCount, countErr := sess.Where("uid=? AND deleted=? AND account_id=? AND type<>? AND transaction_time<?",
+				uid, false, accountId, models.TRANSACTION_DB_TYPE_MODIFY_BALANCE, baselineRow.TransactionTime).Count(&models.Transaction{})
+			if countErr != nil {
+				return countErr
+			}
+			if earlierCount > 0 {
+				return errs.ErrReconciliationConflict
+			}
+			baselineRow.Amount = req.Baseline
+			baselineRow.RelatedAccountAmount = req.Baseline
+			baselineRow.RelatedAccountId = accountId
+			baselineRow.UpdatedUnixTime = now
+			updatedRows, updateErr := sess.Cols("amount", "related_account_amount", "related_account_id", "updated_unix_time").
+				Where("uid=? AND transaction_id=? AND deleted=?", uid, baselineRow.TransactionId, false).Update(baselineRow)
+			if updateErr != nil {
+				return updateErr
+			}
+			if updatedRows != 1 {
+				return errs.ErrReconciliationConflict
+			}
+		} else {
+			earliest := &models.Transaction{}
+			hasEarliest, earliestErr := sess.Where("uid=? AND deleted=? AND account_id=? AND type<>?",
+				uid, false, accountId, models.TRANSACTION_DB_TYPE_MODIFY_BALANCE).OrderBy("transaction_time asc").Limit(1).Get(earliest)
+			if earliestErr != nil {
+				return earliestErr
+			}
+			transactionTime := account.CreatedUnixTime * 1000
+			offset := int16(reconciliationTimezoneOffset)
+			if hasEarliest {
+				transactionTime = earliest.TransactionTime - 1
+				if earliest.TimezoneUtcOffset != 0 {
+					offset = earliest.TimezoneUtcOffset
+				}
+			}
+			if transactionTime <= 0 {
+				transactionTime = now * 1000
+			}
+			for {
+				collisions, countErr := sess.Where("uid=? AND transaction_time=?", uid, transactionTime).Count(&models.Transaction{})
+				if countErr != nil {
+					return countErr
+				}
+				if collisions == 0 {
+					break
+				}
+				transactionTime--
+				if transactionTime <= 0 {
+					return errs.ErrReconciliationConflict
+				}
+			}
+			transactionId := s.GenerateUuid(uuid.UUID_TYPE_TRANSACTION)
+			if transactionId <= 0 {
+				return errs.ErrSystemIsBusy
+			}
+			newBaselineRow := &models.Transaction{
+				TransactionId:        transactionId,
+				Uid:                  uid,
+				Deleted:              false,
+				Type:                 models.TRANSACTION_DB_TYPE_MODIFY_BALANCE,
+				CategoryId:           0,
+				AccountId:            accountId,
+				TransactionTime:      transactionTime,
+				TimezoneUtcOffset:    offset,
+				Amount:               req.Baseline,
+				RelatedAccountId:     accountId,
+				RelatedAccountAmount: req.Baseline,
+				Comment:              "期初余额",
+				CreatedUnixTime:      now,
+				UpdatedUnixTime:      now,
+			}
+			if _, insertErr := sess.Insert(newBaselineRow); insertErr != nil {
+				return insertErr
+			}
+		}
+		delta := req.Baseline - oldContribution
+		if delta != 0 {
+			account.UpdatedUnixTime = now
+			updated, updateBalanceErr := Transactions.updateAccountBalance(sess, account, delta)
+			if updateBalanceErr != nil {
+				return updateBalanceErr
+			}
+			if updated < 1 {
+				return errs.ErrReconciliationConflict
+			}
+		}
+		existing := &models.ReconciliationBaseline{}
+		has, baselineErr := sess.Where("uid=? AND account_id=? AND period=?", uid, accountId, req.Period).Get(existing)
+		if baselineErr != nil {
+			return baselineErr
+		}
+		if has {
+			existing.Amount = req.Baseline
+			existing.Reason = truncateRunes(req.Reason, 512)
+			existing.UpdatedUnixTime = now
+			if _, updateErr := sess.Cols("amount", "reason", "updated_unix_time").Where("uid=? AND baseline_id=?", uid, existing.BaselineId).Update(existing); updateErr != nil {
+				return updateErr
+			}
+		} else {
+			baseline := &models.ReconciliationBaseline{
+				BaselineId:      s.generateId("baseline"),
+				Uid:             uid,
+				AccountId:       accountId,
+				Period:          req.Period,
+				Amount:          req.Baseline,
+				Reason:          truncateRunes(req.Reason, 512),
+				CreatedUnixTime: now,
+				UpdatedUnixTime: now,
+			}
+			if _, insertErr := sess.Insert(baseline); insertErr != nil {
+				return insertErr
+			}
+		}
+		historyRecord := &models.ReconciliationBaselineHistory{
+			HistoryId:       s.generateId("baseline-history"),
 			Uid:             uid,
 			AccountId:       accountId,
 			Period:          req.Period,
 			Amount:          req.Baseline,
+			PreviousAmount:  oldContribution,
+			AnchorAmount:    derefInt64(preview.Anchor),
+			HasAnchor:       preview.Anchor != nil,
 			Reason:          truncateRunes(req.Reason, 512),
 			CreatedUnixTime: now,
-			UpdatedUnixTime: now,
 		}
-		_, err = db.NewSession(c).Insert(baseline)
-	}
+		if _, historyErr := sess.Insert(historyRecord); historyErr != nil {
+			return historyErr
+		}
+		return s.saveSettingInSession(sess, uid, "opening-request:"+req.RequestId, requestHash, now)
+	})
 	if err != nil {
-		return false, err
-	}
-	if err = s.saveSetting(c, uid, "opening-request:"+req.RequestId, requestHash); err != nil {
 		return false, err
 	}
 	return true, nil
@@ -1300,39 +1844,36 @@ func (s *ReconciliationService) ResolveEvent(c core.Context, uid int64, req *mod
 		return false, errs.ErrReconciliationEventNotFound
 	}
 	if action == "resume" || action == "retry" {
+		if item.Kind == "deferred" {
+			if !item.Pending {
+				return false, errs.ErrReconciliationConflict
+			}
+			if resumeErr := s.resumeDeferredEvent(c, uid, item); resumeErr != nil {
+				return false, resumeErr
+			}
+			item.Pending = false
+			item.Decision = action
+			item.UpdatedUnixTime = s.now()
+			_, err = db.NewSession(c).Cols("pending", "decision", "updated_unix_time").Where("uid=? AND item_row_id=?", uid, item.ItemRowId).Update(item)
+			return err == nil, err
+		}
 		posting := &models.ReconciliationPostedEvent{}
 		hasPosting, postingErr := db.NewSession(c).Where("uid=? AND event_id=?", uid, item.EventId).Get(posting)
 		if postingErr != nil {
 			return false, postingErr
 		}
-		if hasPosting && postingStatus(posting) == "reopened" {
-			event := previewEventFromPosting(posting)
-			if event.IsRefund && event.DependsOn != "" {
-				original := &models.ReconciliationPostedEvent{}
-				hasOriginal, originalErr := db.NewSession(c).Where("uid=? AND event_id=?", uid, event.DependsOn).Get(original)
-				if originalErr != nil {
-					return false, originalErr
-				}
-				if !hasOriginal || !isActivePosting(original) {
-					return false, errs.ErrReconciliationConflict
-				}
-				var activeRefunds []*models.ReconciliationPostedEvent
-				if refundErr := db.NewSession(c).Where("uid=? AND refund_of_event_id=?", uid, event.DependsOn).Find(&activeRefunds); refundErr != nil {
-					return false, refundErr
-				}
-				var refunded int64
-				for _, refund := range activeRefunds {
-					if refund != nil && isActivePosting(refund) && refund.PostedId != posting.PostedId {
-						refunded += absMinor(refund.Amount)
-					}
-				}
-				if refunded+absMinor(event.Amount) > absMinor(original.Amount) {
-					return false, errs.ErrReconciliationConflict
-				}
-			}
-			if _, _, processErr := s.processEvent(c, uid, posting.BatchId, event); processErr != nil {
-				return false, processErr
-			}
+		if !hasPosting || postingStatus(posting) != "reopened" {
+			// Only an explicitly reopened posting or a deferred event can be
+			// resumed. Unresolved funding/competition questions must not be
+			// cleared without a real posting.
+			return false, errs.ErrReconciliationConflict
+		}
+		event := previewEventFromPosting(posting)
+		if err := s.validateRefundPosting(c, uid, event, posting.PostedId); err != nil {
+			return false, err
+		}
+		if _, _, processErr := s.processEvent(c, uid, posting.BatchId, event); processErr != nil {
+			return false, processErr
 		}
 	}
 	if action == "fix" && item.Kind == "conflict" && item.TransactionId > 0 {
@@ -1360,6 +1901,72 @@ func (s *ReconciliationService) ResolveEvent(c core.Context, uid int64, req *mod
 	item.UpdatedUnixTime = s.now()
 	_, err = db.NewSession(c).Cols("pending", "decision", "updated_unix_time").Where("uid=? AND item_row_id=?", uid, item.ItemRowId).Update(item)
 	return err == nil, err
+}
+
+func (s *ReconciliationService) validateRefundPosting(c core.Context, uid int64, event *models.ReconciliationPreviewEvent, ownPostedId string) error {
+	if event == nil || !event.IsRefund || event.DependsOn == "" {
+		return nil
+	}
+	db := s.UserDataDB(uid)
+	original := &models.ReconciliationPostedEvent{}
+	hasOriginal, err := db.NewSession(c).Where("uid=? AND event_id=?", uid, event.DependsOn).Get(original)
+	if err != nil {
+		return err
+	}
+	if !hasOriginal || !isActivePosting(original) {
+		return errs.ErrReconciliationConflict
+	}
+	var activeRefunds []*models.ReconciliationPostedEvent
+	if err = db.NewSession(c).Where("uid=? AND refund_of_event_id=?", uid, event.DependsOn).Find(&activeRefunds); err != nil {
+		return err
+	}
+	var refunded int64
+	for _, refund := range activeRefunds {
+		if refund != nil && isActivePosting(refund) && (ownPostedId == "" || refund.PostedId != ownPostedId) {
+			refunded += absMinor(refund.Amount)
+		}
+	}
+	if refunded+absMinor(event.Amount) > absMinor(original.Amount) {
+		return errs.ErrReconciliationConflict
+	}
+	return nil
+}
+
+func (s *ReconciliationService) resumeDeferredEvent(c core.Context, uid int64, item *models.ReconciliationReviewItem) error {
+	if item == nil || item.BatchId == "" || item.Rev <= 0 {
+		return errs.ErrReconciliationConflict
+	}
+	preview, err := s.loadPreviewRevision(c, uid, item.BatchId, item.Rev)
+	if err != nil {
+		return errs.ErrReconciliationConflict
+	}
+	var event *models.ReconciliationPreviewEvent
+	for _, candidate := range preview.Events {
+		if candidate != nil && candidate.EventId == item.EventId {
+			event = candidate
+			break
+		}
+	}
+	if event == nil || !event.Selectable || (event.Group != rc.GroupNew && event.Group != rc.GroupMerge) {
+		return errs.ErrReconciliationConflict
+	}
+	if err = s.validateRefundPosting(c, uid, event, ""); err != nil {
+		return err
+	}
+	if event.DependsOn != "" {
+		dep := &models.ReconciliationPostedEvent{}
+		has, depErr := s.UserDataDB(uid).NewSession(c).Where("uid=? AND event_id=?", uid, event.DependsOn).Get(dep)
+		if depErr != nil {
+			return depErr
+		}
+		if !has || !isActivePosting(dep) {
+			return errs.ErrReconciliationConflict
+		}
+	}
+	if _, _, err = s.processEvent(c, uid, item.BatchId, event); err != nil {
+		return err
+	}
+	return nil
 }
 
 // RetryReview is a placeholder for retrying failed pending events; the current import

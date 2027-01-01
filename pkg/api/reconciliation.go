@@ -122,6 +122,20 @@ func (a *ReconciliationApi) AnalyzeBatchHandler(c *core.WebContext) (any, *errs.
 	return result, nil
 }
 
+// ConfirmAccountsHandler validates per-file account choices and returns the
+// entry preview built with the confirmed accounts and ranges.
+func (a *ReconciliationApi) ConfirmAccountsHandler(c *core.WebContext) (any, *errs.Error) {
+	var req models.ReconciliationConfirmAccountsRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		return nil, errs.NewIncompleteOrIncorrectSubmissionError(err)
+	}
+	result, err := a.service.ConfirmAccounts(c, c.GetCurrentUid(), &req)
+	if err != nil {
+		return nil, reconciliationError(err)
+	}
+	return result, nil
+}
+
 // PreviewHandler returns a persisted preview revision.
 func (a *ReconciliationApi) PreviewHandler(c *core.WebContext) (any, *errs.Error) {
 	var query reconciliationPreviewQuery

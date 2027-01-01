@@ -71,6 +71,8 @@ func (s *ReconciliationService) undoProtectReason(c core.Context, uid int64, pos
 		}
 	}
 	db := s.UserDataDB(uid)
+	transactions := make([]*models.Transaction, 0, len(transactionIds))
+	hasTransfer := false
 	for _, transactionId := range transactionIds {
 		transaction := &models.Transaction{}
 		has, err := db.NewSession(c).Where("uid=? AND deleted=? AND transaction_id=?", uid, false, transactionId).Get(transaction)
@@ -84,10 +86,46 @@ func (s *ReconciliationService) undoProtectReason(c core.Context, uid int64, pos
 			return "交易已被手改", nil
 		}
 		if transaction.Type == models.TRANSACTION_DB_TYPE_TRANSFER_IN || transaction.Type == models.TRANSACTION_DB_TYPE_TRANSFER_OUT {
-			return "转账撤销暂不支持", nil
+			hasTransfer = true
+			period := time.Unix(transaction.TransactionTime/1000, 0).In(cstLocation).Format("2006-01")
+			if baselineSet[fmt.Sprintf("%d|%s", transaction.AccountId, period)] {
+				return "期初基准已确认", nil
+			}
 		}
+		transactions = append(transactions, transaction)
+	}
+	if hasTransfer && !isValidTransferPosting(transactions) {
+		return "转账结构无法确认", nil
 	}
 	return "", nil
+}
+
+func isValidTransferPosting(transactions []*models.Transaction) bool {
+	if len(transactions) != 2 {
+		return false
+	}
+	var outgoing, incoming *models.Transaction
+	for _, transaction := range transactions {
+		if transaction == nil {
+			return false
+		}
+		switch transaction.Type {
+		case models.TRANSACTION_DB_TYPE_TRANSFER_OUT:
+			outgoing = transaction
+		case models.TRANSACTION_DB_TYPE_TRANSFER_IN:
+			incoming = transaction
+		default:
+			return false
+		}
+	}
+	if outgoing == nil || incoming == nil {
+		return false
+	}
+	return outgoing.RelatedId == incoming.TransactionId &&
+		incoming.RelatedId == outgoing.TransactionId &&
+		outgoing.Amount == incoming.Amount &&
+		outgoing.RelatedAccountId == incoming.AccountId &&
+		incoming.RelatedAccountId == outgoing.AccountId
 }
 
 func (s *ReconciliationService) buildUndoPreview(c core.Context, uid int64, batchSeq int) (*models.ReconciliationUndoPreview, map[string]*undoEventPlan, error) {
@@ -254,6 +292,85 @@ func (s *ReconciliationService) deletePostedTransactionInSession(c core.Context,
 	return nil
 }
 
+// deletePostedTransferPairInSession removes both legs of a reconciliation-created
+// transfer and reverses both account balances in the same transaction.
+func (s *ReconciliationService) deletePostedTransferPairInSession(c core.Context, uid int64, sess datastore.DatabaseSession, transactionIds []int64, postingCreatedUnixTime int64, now int64) error {
+	if len(transactionIds) != 2 {
+		return errs.ErrReconciliationConflict
+	}
+	transactions := make([]*models.Transaction, 0, 2)
+	for _, transactionId := range transactionIds {
+		transaction := &models.Transaction{}
+		has, err := sess.Where("uid=? AND deleted=? AND transaction_id=?", uid, false, transactionId).Get(transaction)
+		if err != nil {
+			return err
+		}
+		if !has || transaction.UpdatedUnixTime > postingCreatedUnixTime {
+			return errs.ErrReconciliationConflict
+		}
+		transactions = append(transactions, transaction)
+	}
+	if !isValidTransferPosting(transactions) {
+		return errs.ErrReconciliationConflict
+	}
+	var outgoing *models.Transaction
+	for _, transaction := range transactions {
+		if transaction.Type == models.TRANSACTION_DB_TYPE_TRANSFER_OUT {
+			outgoing = transaction
+		}
+	}
+	if outgoing == nil {
+		return errs.ErrReconciliationConflict
+	}
+	sourceAccount, destinationAccount, err := Transactions.getAccountModels(sess, outgoing)
+	if err != nil {
+		return err
+	}
+	if sourceAccount.Hidden || destinationAccount == nil || destinationAccount.Hidden ||
+		sourceAccount.Type == models.ACCOUNT_TYPE_MULTI_SUB_ACCOUNTS ||
+		destinationAccount.Type == models.ACCOUNT_TYPE_MULTI_SUB_ACCOUNTS {
+		return errs.ErrReconciliationConflict
+	}
+	for _, transaction := range transactions {
+		updatedRows, updateErr := sess.ID(transaction.TransactionId).Cols("deleted", "deleted_unix_time").
+			Where("uid=? AND deleted=?", uid, false).
+			Update(&models.Transaction{Deleted: true, DeletedUnixTime: now})
+		if updateErr != nil {
+			return updateErr
+		}
+		if updatedRows < 1 {
+			return errs.ErrReconciliationConflict
+		}
+		if _, tagErr := sess.Cols("deleted", "deleted_unix_time").
+			Where("uid=? AND deleted=? AND transaction_id=?", uid, false, transaction.TransactionId).
+			Update(&models.TransactionTagIndex{Deleted: true, DeletedUnixTime: now}); tagErr != nil {
+			return tagErr
+		}
+		if _, pictureErr := sess.Cols("deleted", "deleted_unix_time").
+			Where("uid=? AND deleted=? AND transaction_id=?", uid, false, transaction.TransactionId).
+			Update(&models.TransactionPictureInfo{Deleted: true, DeletedUnixTime: now}); pictureErr != nil {
+			return pictureErr
+		}
+	}
+	sourceAccount.UpdatedUnixTime = now
+	updated, err := Transactions.updateAccountBalance(sess, sourceAccount, outgoing.Amount)
+	if err != nil {
+		return err
+	}
+	if updated < 1 {
+		return errs.ErrReconciliationConflict
+	}
+	destinationAccount.UpdatedUnixTime = now
+	updated, err = Transactions.updateAccountBalance(sess, destinationAccount, -outgoing.Amount)
+	if err != nil {
+		return err
+	}
+	if updated < 1 {
+		return errs.ErrReconciliationConflict
+	}
+	return nil
+}
+
 // UndoBatch undoes selected posted events atomically and keeps a reversible audit record.
 func (s *ReconciliationService) UndoBatch(c core.Context, uid int64, req *models.ReconciliationUndoRequest) (bool, error) {
 	unlock := s.lockUser(uid)
@@ -273,6 +390,11 @@ func (s *ReconciliationService) UndoBatch(c core.Context, uid int64, req *models
 	}
 	eventIds := sortedEventIds(req.EventIds)
 	requestHash := reconcileSha256([]byte(fmt.Sprintf("%d|%s", req.BatchSeq, strings.Join(eventIds, ","))))
+	if used, usedErr := s.requestIdUsedByOtherOperation(c, uid, req.RequestId, "undo-request:"); usedErr != nil {
+		return false, usedErr
+	} else if used {
+		return false, errs.ErrReconciliationRequestConflict
+	}
 	if raw, exists, settingErr := s.getSetting(c, uid, "undo-request:"+req.RequestId); settingErr == nil && exists {
 		if raw != requestHash {
 			return false, errs.ErrReconciliationRequestConflict
@@ -322,6 +444,9 @@ func (s *ReconciliationService) UndoBatch(c core.Context, uid int64, req *models
 	})
 	now := s.now()
 	err = s.UserDataDB(uid).DoTransaction(c, func(sess datastore.DatabaseSession) error {
+		if lockErr := lockReconciliationLedgerRowInSession(sess, uid, now); lockErr != nil {
+			return lockErr
+		}
 		for _, planned := range selected {
 			posting := &models.ReconciliationPostedEvent{}
 			has, err := sess.Where("uid=? AND posted_id=?", uid, planned.PostedId).Get(posting)
@@ -340,9 +465,27 @@ func (s *ReconciliationService) UndoBatch(c core.Context, uid int64, req *models
 				if baselineCount > 0 {
 					return errs.ErrReconciliationConflict
 				}
-				for _, transactionId := range parseTransactionIds(posting.TransactionIds) {
-					if err = s.deletePostedTransactionInSession(c, uid, sess, transactionId, posting.CreatedUnixTime); err != nil {
+				transactionIds := parseTransactionIds(posting.TransactionIds)
+				hasTransfer := false
+				for _, transactionId := range transactionIds {
+					transaction := &models.Transaction{}
+					transactionExists, transactionErr := sess.Where("uid=? AND deleted=? AND transaction_id=?", uid, false, transactionId).Get(transaction)
+					if transactionErr != nil {
+						return transactionErr
+					}
+					if transactionExists && (transaction.Type == models.TRANSACTION_DB_TYPE_TRANSFER_IN || transaction.Type == models.TRANSACTION_DB_TYPE_TRANSFER_OUT) {
+						hasTransfer = true
+					}
+				}
+				if hasTransfer {
+					if err = s.deletePostedTransferPairInSession(c, uid, sess, transactionIds, posting.CreatedUnixTime, now); err != nil {
 						return err
+					}
+				} else {
+					for _, transactionId := range transactionIds {
+						if err = s.deletePostedTransactionInSession(c, uid, sess, transactionId, posting.CreatedUnixTime); err != nil {
+							return err
+						}
 					}
 				}
 			}
@@ -377,6 +520,11 @@ func (s *ReconciliationService) ReopenBatch(c core.Context, uid int64, req *mode
 		return false, err
 	}
 	requestHash := reconcileSha256([]byte(fmt.Sprintf("%d", req.BatchSeq)))
+	if used, usedErr := s.requestIdUsedByOtherOperation(c, uid, req.RequestId, "reopen-request:"); usedErr != nil {
+		return false, usedErr
+	} else if used {
+		return false, errs.ErrReconciliationRequestConflict
+	}
 	if raw, exists, settingErr := s.getSetting(c, uid, "reopen-request:"+req.RequestId); settingErr == nil && exists {
 		if raw != requestHash {
 			return false, errs.ErrReconciliationRequestConflict
@@ -385,6 +533,13 @@ func (s *ReconciliationService) ReopenBatch(c core.Context, uid int64, req *mode
 	}
 	now := s.now()
 	err = s.UserDataDB(uid).DoTransaction(c, func(sess datastore.DatabaseSession) error {
+		if lockErr := lockReconciliationLedgerRowInSession(sess, uid, now); lockErr != nil {
+			return lockErr
+		}
+		currentEpoch, epochErr := ledgerEpochFromSession(sess, uid)
+		if epochErr != nil {
+			return epochErr
+		}
 		var postings []*models.ReconciliationPostedEvent
 		if err := sess.Where("uid=? AND batch_id=? AND status=?", uid, batch.BatchId, "undone").OrderBy("created_unix_time asc, posted_id asc").Find(&postings); err != nil {
 			return err
@@ -394,6 +549,11 @@ func (s *ReconciliationService) ReopenBatch(c core.Context, uid int64, req *mode
 			posting.UpdatedUnixTime = now
 			if _, err := sess.Cols("status", "updated_unix_time").Where("uid=? AND posted_id=?", uid, posting.PostedId).Update(posting); err != nil {
 				return err
+			}
+			// Explicit reopen after a ledger clear authorizes only this event for
+			// the current epoch; old deferred events remain blocked.
+			if authErr := s.saveSettingInSession(sess, uid, "reopen-epoch:"+posting.EventId, currentEpoch, now); authErr != nil {
+				return authErr
 			}
 			item := &models.ReconciliationReviewItem{}
 			has, err := sess.Where("uid=? AND event_id=?", uid, posting.EventId).Get(item)
@@ -409,9 +569,10 @@ func (s *ReconciliationService) ReopenBatch(c core.Context, uid int64, req *mode
 				item.Decision = ""
 				item.Kind = "todo"
 				item.Reason = "已重新打开，待再次确认入账"
+				item.Rev = batch.Rev
 				item.EventIndex = index
 				item.UpdatedUnixTime = now
-				if _, err = sess.Cols("pending", "decision", "kind", "reason", "event_index", "updated_unix_time").Where("uid=? AND item_row_id=?", uid, item.ItemRowId).Update(item); err != nil {
+				if _, err = sess.Cols("pending", "decision", "kind", "reason", "rev", "event_index", "updated_unix_time").Where("uid=? AND item_row_id=?", uid, item.ItemRowId).Update(item); err != nil {
 					return err
 				}
 				continue
@@ -421,6 +582,7 @@ func (s *ReconciliationService) ReopenBatch(c core.Context, uid int64, req *mode
 				Uid:             uid,
 				EventId:         posting.EventId,
 				BatchId:         posting.BatchId,
+				Rev:             batch.Rev,
 				EventIndex:      index,
 				Kind:            "todo",
 				Name:            posting.Name,

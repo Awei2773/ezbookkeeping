@@ -72,31 +72,36 @@ func NewParseError(message string, locator string) *ParseError {
 
 // PaymentPart is one funding component of a platform transaction.
 type PaymentPart struct {
-	AccountHint string // e.g. 零钱 / 招商银行储蓄卡(1234)
-	AmountMinor int64
+	AccountHint    string // e.g. 零钱 / 招商银行储蓄卡(1234)
+	AmountMinor    int64
+	AmountDeclared bool // true when the statement explicitly listed a component amount
 }
 
 // ParsedRow is one normalized source row.
 type ParsedRow struct {
-	Source            string // savings / card / wechat / alipay
-	Ordinal           int    // 1-based row ordinal in the file
-	Locator           string // page/row locator for error messages
-	ExternalId        string // stable platform order id, if any
-	Role              string // expense / income / transfer / zero
-	Type              string // source transaction type/summary, e.g. 微信红包-退款 / 快捷支付
-	AmountMinor       int64  // signed amount: expense negative, income positive
-	Currency          string
-	BookDay           string // YYYY-MM-DD
-	TimeUnix          int64  // occurrence timestamp (noon placeholder when date-only)
-	DateOnly          bool
-	BalanceAfter      *int64
-	Name              string // concise display title: counterparty / merchant / transaction summary
-	Description       string
-	Status            string
-	PaymentParts      []*PaymentPart
-	DeclaredClosed    bool
-	IsRefund          bool
-	RelatedExternalId string
+	Source       string // savings / card / wechat / alipay
+	Ordinal      int    // 1-based row ordinal in the file
+	Locator      string // page/row locator for error messages
+	ExternalId   string // stable platform order id, if any
+	Role         string // expense / income / transfer / zero
+	Type         string // source transaction type/summary, e.g. 微信红包-退款 / 快捷支付
+	AmountMinor  int64  // signed amount: expense negative, income positive
+	Currency     string
+	BookDay      string // YYYY-MM-DD
+	TimeUnix     int64  // occurrence timestamp (noon placeholder when date-only)
+	DateOnly     bool
+	BalanceAfter *int64
+	Name         string // concise display title: counterparty / merchant / transaction summary
+	Description  string
+	Status       string
+	PaymentParts []*PaymentPart
+	// PaymentPartsInvalid records that a funding clause was present but could not
+	// be parsed safely. Callers must send the row to manual review instead of
+	// falling back to the platform wallet.
+	PaymentPartsInvalid bool
+	DeclaredClosed      bool
+	IsRefund            bool
+	RelatedExternalId   string
 }
 
 // CleanDisplayValue normalizes empty placeholders commonly emitted by bill exports.
@@ -342,18 +347,39 @@ func normalizeText(value string) string {
 // identical rows in one file while keeping overlap across files deduplicated.
 func BuildSourceKey(kind string, accountId int64, row *ParsedRow, occurrence int) string {
 	external := strings.TrimSpace(row.ExternalId)
-	base := strings.Join([]string{
+	if external != "" {
+		// A stable platform order id is the identity. Amount, date and display
+		// text are evidence that may change between two exports of the same order;
+		// they must not create a second identity. Refunds carry a distinct action.
+		base := kind + "|" + external
+		if row.IsRefund {
+			base += "|refund"
+		}
+		return hashString(base)
+	}
+	// Bank/statement rows without a stable id are identified by account, day,
+	// signed amount and the running balance when available. The balance keeps
+	// same-day equal-amount rows distinct even when two partial files each hold
+	// only one of them, while a changed merchant description does not create a
+	// duplicate. Rows without a balance fall back to their full text.
+	parts := []string{
 		kind,
 		strconv.FormatInt(accountId, 10),
 		row.BookDay,
 		strconv.FormatInt(row.AmountMinor, 10),
-		external,
-		strings.TrimSpace(row.FullText()),
-	}, "|")
-	if external != "" {
-		return hashString(base)
 	}
-	return hashString(base + "|" + strconv.Itoa(occurrence))
+	if row.BalanceAfter != nil {
+		parts = append(parts, "bal", strconv.FormatInt(*row.BalanceAfter, 10))
+	} else {
+		parts = append(parts, strings.TrimSpace(row.FullText()))
+	}
+	if strings.TrimSpace(row.Currency) != "" {
+		parts = append(parts, strings.TrimSpace(row.Currency))
+	}
+	if row.IsRefund {
+		parts = append(parts, "refund")
+	}
+	return hashString(strings.Join(parts, "|") + "|" + strconv.Itoa(occurrence))
 }
 
 func hashString(value string) string {

@@ -5,15 +5,17 @@ package models
 
 // ReconciliationBatch represents a reconciliation import batch.
 type ReconciliationBatch struct {
-	BatchId         string `xorm:"PK VARCHAR(64)"`
-	Uid             int64  `xorm:"INDEX(IDX_rc_batch_uid) NOT NULL"`
-	Seq             int32  `xorm:"NOT NULL"`
-	Period          string `xorm:"VARCHAR(7) NOT NULL"`
-	Status          string `xorm:"VARCHAR(32) NOT NULL"`
-	AccountIds      string `xorm:"TEXT"`
-	Rev             int32  `xorm:"NOT NULL"`
-	CreatedUnixTime int64
-	UpdatedUnixTime int64
+	BatchId                    string `xorm:"PK VARCHAR(64)"`
+	Uid                        int64  `xorm:"INDEX(IDX_rc_batch_uid) NOT NULL"`
+	Seq                        int32  `xorm:"NOT NULL"`
+	Period                     string `xorm:"VARCHAR(7) NOT NULL"`
+	Status                     string `xorm:"VARCHAR(32) NOT NULL"`
+	AccountIds                 string `xorm:"TEXT"`
+	Rev                        int32  `xorm:"NOT NULL"`
+	LedgerEpoch                string `xorm:"VARCHAR(64)"`
+	RequireAccountConfirmation bool   `xorm:"NOT NULL DEFAULT 0"`
+	CreatedUnixTime            int64
+	UpdatedUnixTime            int64
 }
 
 // ReconciliationFile represents an uploaded file delivery in a batch.
@@ -25,6 +27,7 @@ type ReconciliationFile struct {
 	Name               string `xorm:"VARCHAR(255) NOT NULL"`
 	Kind               string `xorm:"VARCHAR(32) NOT NULL"`
 	AccountId          int64  `xorm:"NOT NULL"`
+	AccountConfirmed   bool   `xorm:"NOT NULL DEFAULT 0"`
 	Committed          bool   `xorm:"NOT NULL"`
 	Size               int64  `xorm:"NOT NULL"`
 	Sha256             string `xorm:"VARCHAR(64) NOT NULL"`
@@ -91,6 +94,9 @@ type ReconciliationEvent struct {
 	ExternalId            string `xorm:"VARCHAR(128)" json:"externalId,omitempty"`
 	RelatedExternalId     string `xorm:"VARCHAR(128)" json:"relatedExternalId,omitempty"`
 	MatchedTransactionIds string `xorm:"TEXT" json:"matchedTransactionIds"`
+	TransferAccountId     string `xorm:"VARCHAR(128)" json:"transferAccountId,omitempty"`
+	TransferDirection     string `xorm:"VARCHAR(8)" json:"transferDirection,omitempty"`
+	ClaimEvidence         string `xorm:"TEXT" json:"claimEvidence"`
 	CreatedUnixTime       int64
 	UpdatedUnixTime       int64
 }
@@ -158,6 +164,41 @@ type ReconciliationBaseline struct {
 	UpdatedUnixTime int64
 }
 
+// ReconciliationBaselineHistory keeps one immutable record of every confirmed
+// opening correction so re-confirming the same period does not erase history.
+type ReconciliationBaselineHistory struct {
+	HistoryId       string `xorm:"PK VARCHAR(64)"`
+	Uid             int64  `xorm:"INDEX(IDX_rc_baseline_history_uid_account) NOT NULL"`
+	AccountId       int64  `xorm:"INDEX(IDX_rc_baseline_history_uid_account) NOT NULL"`
+	Period          string `xorm:"VARCHAR(7) NOT NULL"`
+	Amount          int64  `xorm:"NOT NULL"`
+	PreviousAmount  int64  `xorm:"NOT NULL"`
+	AnchorAmount    int64  `xorm:"NOT NULL"`
+	HasAnchor       bool   `xorm:"NOT NULL"`
+	Reason          string `xorm:"VARCHAR(512)"`
+	CreatedUnixTime int64
+}
+
+// ReconciliationComponentClaim records a persisted one-to-one evidence link
+// between a platform funding component and a bank/card statement row, or the
+// reverse direction. It prevents one component from silently suppressing rows
+// in multiple batches or multiple platform orders from reusing one bank posting.
+type ReconciliationComponentClaim struct {
+	ClaimId           string `xorm:"PK VARCHAR(64)"`
+	Uid               int64  `xorm:"UNIQUE(UQE_rc_claim_uid_key) NOT NULL"`
+	ClaimKey          string `xorm:"UNIQUE(UQE_rc_claim_uid_key) VARCHAR(128) NOT NULL"`
+	ClaimKind         string `xorm:"VARCHAR(16) NOT NULL"`
+	ClaimEventId      string `xorm:"VARCHAR(128) NOT NULL"`
+	EvidenceEventId   string `xorm:"VARCHAR(128)"`
+	EvidenceSourceKey string `xorm:"VARCHAR(128)"`
+	AccountId         int64  `xorm:"NOT NULL"`
+	Amount            int64  `xorm:"NOT NULL"`
+	BookDay           string `xorm:"VARCHAR(10) NOT NULL"`
+	EvidenceBatchId   string `xorm:"VARCHAR(64)"`
+	CreatedUnixTime   int64
+	UpdatedUnixTime   int64
+}
+
 // ReconciliationSetting represents a small key/value setting of the reconciliation workspace.
 type ReconciliationSetting struct {
 	SettingRowId    string `xorm:"PK VARCHAR(64)"`
@@ -174,6 +215,7 @@ type ReconciliationReviewItem struct {
 	Uid             int64  `xorm:"UNIQUE(UQE_rc_review_uid_event) NOT NULL"`
 	EventId         string `xorm:"UNIQUE(UQE_rc_review_uid_event) VARCHAR(128) NOT NULL"`
 	BatchId         string `xorm:"VARCHAR(64) NOT NULL"`
+	Rev             int32  `xorm:"NOT NULL"`
 	EventIndex      int    `xorm:"NOT NULL"`
 	Kind            string `xorm:"VARCHAR(16) NOT NULL"`
 	Name            string `xorm:"VARCHAR(255) NOT NULL"`
@@ -219,9 +261,10 @@ type ReconciliationBatchCreateResult struct {
 
 // ReconciliationAnalyzeRequest represents analyze request parameters.
 type ReconciliationAnalyzeRequest struct {
-	BatchId    string   `json:"batchId" binding:"required"`
-	FileIds    []string `json:"fileIds"`
-	AccountIds []string `json:"accountIds"`
+	BatchId                    string   `json:"batchId" binding:"required"`
+	FileIds                    []string `json:"fileIds"`
+	AccountIds                 []string `json:"accountIds"`
+	RequireAccountConfirmation bool     `json:"requireAccountConfirmation"`
 }
 
 // ReconciliationAnalyzeResult is returned after analyzing files.
@@ -229,6 +272,23 @@ type ReconciliationAnalyzeResult struct {
 	BatchId  string `json:"batchId"`
 	JobId    string `json:"jobId"`
 	BatchRev int32  `json:"batchRev"`
+}
+
+// ReconciliationConfirmAccountFile represents one parsed file's confirmed
+// source account and optional overridden flow range.
+type ReconciliationConfirmAccountFile struct {
+	FileId    string `json:"fileId" binding:"required"`
+	AccountId string `json:"accountId" binding:"required"`
+	Start     string `json:"start"`
+	End       string `json:"end"`
+}
+
+// ReconciliationConfirmAccountsRequest confirms source accounts for all parsed
+// files before an entry preview can be committed.
+type ReconciliationConfirmAccountsRequest struct {
+	BatchId    string                              `json:"batchId" binding:"required"`
+	PreviewRev int32                               `json:"previewRev" binding:"required"`
+	Files      []*ReconciliationConfirmAccountFile `json:"files" binding:"required"`
 }
 
 // ReconciliationProgressRequest represents progress query parameters.
@@ -267,6 +327,10 @@ type ReconciliationCommitRequest struct {
 	PreviewRev int32                      `json:"previewRev" binding:"required"`
 	EventIds   []string                   `json:"eventIds" binding:"required"`
 	FileRanges []*ReconciliationFileRange `json:"fileRanges"`
+	// Operation and RetryOfCommandId are internal idempotency dimensions set by
+	// RetryBatch; they are never accepted from clients.
+	Operation        string `json:"-"`
+	RetryOfCommandId string `json:"-"`
 }
 
 // ReconciliationRetryRequest represents retry request parameters.
@@ -429,25 +493,52 @@ type ReconciliationPreviewEvent struct {
 	ExternalId            string                            `json:"externalId,omitempty"`
 	RelatedExternalId     string                            `json:"relatedExternalId,omitempty"`
 	MatchedTransactionIds []string                          `json:"matchedTransactionIds,omitempty"`
+	TransferAccountId     string                            `json:"transferAccountId,omitempty"`
+	TransferDirection     string                            `json:"transferDirection,omitempty"`
+	ClaimEvidence         []*ReconciliationClaimEvidence    `json:"claimEvidence,omitempty"`
+}
+
+// ReconciliationClaimEvidence links an evidence row to the event that owns the
+// funding component. It is stored with the event so claims can be written in
+// the same transaction as the posting.
+type ReconciliationClaimEvidence struct {
+	ClaimKind         string `json:"claimKind"`
+	ClaimEventId      string `json:"claimEventId"`
+	EvidenceEventId   string `json:"evidenceEventId"`
+	EvidenceSourceKey string `json:"evidenceSourceKey"`
+	AccountId         int64  `json:"accountId"`
+	Amount            int64  `json:"amount"`
+	BookDay           string `json:"bookDay"`
+}
+
+// ReconciliationAccountCandidate is one compatible native account offered for
+// a parsed source file.
+type ReconciliationAccountCandidate struct {
+	AccountId string `json:"accountId"`
+	Name      string `json:"name,omitempty"`
+	Kind      string `json:"kind,omitempty"`
 }
 
 // ReconciliationPreviewFile represents a parsed file in the preview.
 type ReconciliationPreviewFile struct {
-	FileId        string `json:"fileId"`
-	Name          string `json:"name,omitempty"`
-	Kind          string `json:"kind"`
-	DeclaredRange string `json:"declaredRange,omitempty"`
-	Range         string `json:"range,omitempty"`
-	RangeStart    string `json:"rangeStart,omitempty"`
-	RangeEnd      string `json:"rangeEnd,omitempty"`
-	Template      string `json:"template,omitempty"`
-	Pages         int32  `json:"pages,omitempty"`
-	Count         int32  `json:"count,omitempty"`
-	Total         string `json:"total,omitempty"`
-	Status        string `json:"status"`
-	Error         string `json:"error,omitempty"`
-	Duplicate     bool   `json:"duplicate,omitempty"`
-	Note          string `json:"note,omitempty"`
+	FileId            string                            `json:"fileId"`
+	Name              string                            `json:"name,omitempty"`
+	Kind              string                            `json:"kind"`
+	DeclaredRange     string                            `json:"declaredRange,omitempty"`
+	Range             string                            `json:"range,omitempty"`
+	RangeStart        string                            `json:"rangeStart,omitempty"`
+	RangeEnd          string                            `json:"rangeEnd,omitempty"`
+	Template          string                            `json:"template,omitempty"`
+	Pages             int32                             `json:"pages,omitempty"`
+	Count             int32                             `json:"count,omitempty"`
+	Total             string                            `json:"total,omitempty"`
+	Status            string                            `json:"status"`
+	Error             string                            `json:"error,omitempty"`
+	Duplicate         bool                              `json:"duplicate,omitempty"`
+	Note              string                            `json:"note,omitempty"`
+	AccountId         string                            `json:"accountId,omitempty"`
+	AccountConfirmed  bool                              `json:"accountConfirmed,omitempty"`
+	AccountCandidates []*ReconciliationAccountCandidate `json:"accountCandidates,omitempty"`
 }
 
 // ReconciliationCoverageCell represents account coverage in a period.
@@ -797,6 +888,9 @@ type ReconciliationOpeningPreview struct {
 	End            *int64   `json:"end"`
 	Current        *int64   `json:"current"`
 	AffectedRows   int      `json:"affectedRows"`
+	// NativeBaselineFingerprint binds a preview version to the native balance
+	// row and account state it was derived from. It is internal and not sent.
+	NativeBaselineFingerprint string `json:"-"`
 }
 
 // ReconciliationUndoPreview represents /batches/undo-preview.json result.

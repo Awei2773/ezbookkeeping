@@ -213,7 +213,7 @@ const (
 	defaultTransactionPictureFileMaxSize uint32 = 10485760 // 10MB
 	defaultUserAvatarFileMaxSize         uint32 = 1048576  // 1MB
 
-	defaultImportFileMaxSize uint32 = 10485760 // 10MB
+	defaultImportFileMaxSize         uint32 = 10485760 // 10MB
 	defaultReconciliationFileMaxSize uint32 = 20971520 // 20MB
 
 	defaultExchangeRatesDataRequestTimeout uint32 = 10000 // 10 seconds
@@ -474,12 +474,12 @@ type Config struct {
 	DefaultFeatureRestrictions    core.UserFeatureRestrictions
 
 	// Data
-	EnableDataExport            bool
-	EnableDataImport            bool
-	MaxImportFileSize           uint32
-	EnableReconciliation        bool
-	EnableReconciliationWrite   bool
-	MaxReconciliationFileSize   uint32
+	EnableDataExport          bool
+	EnableDataImport          bool
+	MaxImportFileSize         uint32
+	EnableReconciliation      bool
+	EnableReconciliationWrite bool
+	MaxReconciliationFileSize uint32
 
 	// Tip
 	LoginPageTips MultiLanguageContentConfig

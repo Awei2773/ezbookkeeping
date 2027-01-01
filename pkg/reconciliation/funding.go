@@ -55,15 +55,15 @@ func resolveFundingHint(hint string, accounts []FundingAccount) (int64, string) 
 	}
 	if strings.Contains(normalized, "余额") {
 		if strings.Contains(normalized, "余额宝") {
-			return matchNamedFundingAccount(accounts, "余额宝", "")
+			return matchNamedFundingAccount(accounts, "余额宝", "wallet", "investment")
 		}
 		if strings.Contains(normalized, "花呗") {
-			return matchNamedFundingAccount(accounts, "花呗", "")
+			return matchNamedFundingAccount(accounts, "花呗", "wallet", "credit")
 		}
 		return matchKindFundingAccount(accounts, "wallet", []string{"支付宝", "余额"})
 	}
 	if strings.Contains(normalized, "花呗") || strings.Contains(normalized, "借呗") {
-		return matchNamedFundingAccount(accounts, normalized, "")
+		return matchNamedFundingAccount(accounts, normalized, "wallet", "credit")
 	}
 	isCredit := strings.Contains(normalized, "信用卡")
 	kind := "bank"
@@ -85,7 +85,7 @@ func resolveFundingHint(hint string, accounts []FundingAccount) (int64, string) 
 		// bank hint; never guess between multiple bank accounts.
 		return matchKindFundingAccount(accounts, kind, []string{normalized})
 	}
-	return matchNamedFundingAccount(accounts, normalized, "")
+	return matchNamedFundingAccount(accounts, normalized, "bank", "wallet", "credit", "investment")
 }
 
 func matchKindFundingAccount(accounts []FundingAccount, kind string, keywords []string) (int64, string) {
@@ -110,20 +110,36 @@ func matchKindFundingAccount(accounts []FundingAccount, kind string, keywords []
 	return 0, "未找到出资方式对应的账户"
 }
 
-func matchNamedFundingAccount(accounts []FundingAccount, name string, kind string) (int64, string) {
-	matched := make([]FundingAccount, 0)
+func matchNamedFundingAccount(accounts []FundingAccount, name string, kinds ...string) (int64, string) {
+	exact := make([]FundingAccount, 0)
+	fuzzy := make([]FundingAccount, 0)
 	for _, account := range accounts {
-		if kind != "" && account.Kind != kind {
+		kindAllowed := len(kinds) == 0
+		for _, kind := range kinds {
+			if account.Kind == kind {
+				kindAllowed = true
+				break
+			}
+		}
+		if !kindAllowed {
 			continue
 		}
-		if account.Name == name || strings.Contains(account.Name, name) || strings.Contains(name, account.Name) {
-			matched = append(matched, account)
+		if account.Name == name {
+			exact = append(exact, account)
+		} else if strings.Contains(account.Name, name) || strings.Contains(name, account.Name) {
+			fuzzy = append(fuzzy, account)
 		}
 	}
-	if len(matched) == 1 {
-		return matched[0].AccountId, ""
+	if len(exact) == 1 {
+		return exact[0].AccountId, ""
 	}
-	if len(matched) > 1 {
+	if len(exact) > 1 {
+		return 0, "出资账户存在多个候选，无法唯一确定"
+	}
+	if len(fuzzy) == 1 {
+		return fuzzy[0].AccountId, ""
+	}
+	if len(fuzzy) > 1 {
 		return 0, "出资账户存在多个候选，无法唯一确定"
 	}
 	return 0, "未找到出资方式对应的账户"
@@ -137,7 +153,30 @@ func ResolveFundingComponents(row *ParsedRow, defaultAccountId int64, accounts [
 	if row == nil {
 		return nil, "缺少解析记录"
 	}
+	if row.PaymentPartsInvalid {
+		return nil, "出资方式格式无法识别，无法确定实际出资账户"
+	}
 	if len(row.PaymentParts) == 0 {
+		// Platform rows describe a payment channel, not the actual funding
+		// account. Without a payment clause a wallet default would silently
+		// charge the platform wallet even when a bank card paid. Incoming
+		// ordinary platform rows are the exception: the statement says the
+		// money arrived, and the bound platform account is the receiving
+		// account. Refunds are excluded because their destination may be the
+		// original funding account rather than the platform wallet.
+		if row.Source == SourceKindWechat || row.Source == SourceKindAlipay {
+			if row.Role == "income" && row.AmountMinor > 0 && !row.IsRefund {
+				if defaultAccountId <= 0 {
+					return nil, "未找到文件绑定的账户"
+				}
+				return []*FundingComponent{{
+					AccountId:   defaultAccountId,
+					AmountMinor: row.AmountMinor,
+					Description: row.FullText(),
+				}}, ""
+			}
+			return nil, "缺少出资方式，无法确定实际出资账户"
+		}
 		if defaultAccountId <= 0 {
 			return nil, "未找到文件绑定的账户"
 		}
@@ -151,7 +190,7 @@ func ResolveFundingComponents(row *ParsedRow, defaultAccountId int64, accounts [
 	expectedTotal := absInt64(row.AmountMinor)
 	if len(parts) > 1 {
 		for _, part := range parts {
-			if part == nil || part.AmountMinor == 0 {
+			if part == nil || !part.AmountDeclared || part.AmountMinor <= 0 {
 				return nil, "组合支付缺少出资分项金额，无法拆分入账"
 			}
 		}
@@ -162,8 +201,11 @@ func ResolveFundingComponents(row *ParsedRow, defaultAccountId int64, accounts [
 		if part == nil {
 			return nil, "出资分项为空"
 		}
-		partAmount := absInt64(part.AmountMinor)
-		if len(parts) == 1 && part.AmountMinor == 0 {
+		if part.AmountDeclared && part.AmountMinor <= 0 {
+			return nil, "出资分项金额无效"
+		}
+		partAmount := part.AmountMinor
+		if len(parts) == 1 && !part.AmountDeclared {
 			partAmount = expectedTotal
 		}
 		total += partAmount

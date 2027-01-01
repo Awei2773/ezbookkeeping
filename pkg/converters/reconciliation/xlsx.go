@@ -136,9 +136,9 @@ func parseWechatXlsx(data []byte) (*rc.ParsedFile, error) {
 			parsed.ExternalId = rowCell(items, merchantIndex)
 		}
 		if fundingDetail := rowCell(items, fundingDetailIndex); fundingDetail != "" {
-			parsed.PaymentParts = parsePaymentParts(fundingDetail)
+			parsed.PaymentParts, parsed.PaymentPartsInvalid = parsePaymentParts(fundingDetail)
 		} else if payment := rowCell(items, paymentIndex); payment != "" {
-			parsed.PaymentParts = parsePaymentParts(payment)
+			parsed.PaymentParts, parsed.PaymentPartsInvalid = parsePaymentParts(payment)
 		}
 		closed := strings.Contains(parsed.Status, "关闭")
 		switch {

@@ -14,6 +14,7 @@ import type {
     ReconciliationUploadResponse,
     ReconciliationAnalyzeRequest,
     ReconciliationAnalyzeResponse,
+    ReconciliationConfirmAccountsRequest,
     ReconciliationPreviewResponse,
     ReconciliationCommitRequest,
     ReconciliationCommand,
@@ -1039,6 +1040,11 @@ export default {
     },
     analyzeReconciliationBatch: (req: ReconciliationAnalyzeRequest): ApiResponsePromise<ReconciliationAnalyzeResponse> => {
         return axios.post<ApiResponse<ReconciliationAnalyzeResponse>>('v1/reconciliation/batches/analyze.json', req, {
+            timeout: DEFAULT_IMPORT_API_TIMEOUT
+        } as ApiRequestConfig);
+    },
+    confirmReconciliationAccounts: (req: ReconciliationConfirmAccountsRequest): ApiResponsePromise<ReconciliationPreviewResponse> => {
+        return axios.post<ApiResponse<ReconciliationPreviewResponse>>('v1/reconciliation/batches/confirm_accounts.json', req, {
             timeout: DEFAULT_IMPORT_API_TIMEOUT
         } as ApiRequestConfig);
     },

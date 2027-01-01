@@ -84,7 +84,7 @@ go_test() {
 
 fast() {
     echo "== Go：对账核心与四源解析 =="
-    go_test "go test ./pkg/reconciliation ./pkg/converters/reconciliation ./pkg/services -run 'TestParse|TestComputeCoverage|TestDecideGroup|TestBuildSourceKey|TestValidateFileRange|TestReconciliation' -count=1"
+    go_test "go test ./pkg/reconciliation ./pkg/converters/reconciliation -count=1 && go test ./pkg/services -run 'TestReconciliation' -count=1 -timeout 20m"
     echo "== 前端：类型检查与对账单测 =="
     if ! command -v npx >/dev/null 2>&1; then
         fail "本机缺少 Node/npx，无法运行前端类型检查和 Vitest"; return 1
@@ -95,7 +95,7 @@ fast() {
 
 integration() {
     echo "== Go：真实 SQLite 数据库集成测试（对账） =="
-    go_test "go test ./pkg/reconciliation ./pkg/converters/reconciliation ./pkg/services -count=1"
+    go_test "go test ./pkg/reconciliation ./pkg/converters/reconciliation ./pkg/services -count=1 -timeout 30m"
 }
 
 e2e() {

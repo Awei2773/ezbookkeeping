@@ -533,6 +533,7 @@ func startWebServer(c *core.CliContext) error {
 					reconciliationRoute.POST("/batches/create.json", bindApi(api.Reconciliations.CreateBatchHandler, config))
 					reconciliationRoute.POST("/batches/upload.json", bindApi(api.Reconciliations.UploadFileHandler, config))
 					reconciliationRoute.POST("/batches/analyze.json", bindApi(api.Reconciliations.AnalyzeBatchHandler, config))
+					reconciliationRoute.POST("/batches/confirm_accounts.json", bindApi(api.Reconciliations.ConfirmAccountsHandler, config))
 					reconciliationRoute.GET("/batches/preview.json", bindApi(api.Reconciliations.PreviewHandler, config))
 					reconciliationRoute.POST("/batches/commit.json", bindApi(api.Reconciliations.CommitHandler, config))
 					reconciliationRoute.GET("/batches/progress.json", bindApi(api.Reconciliations.ProgressHandler, config))

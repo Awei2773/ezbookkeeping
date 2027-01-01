@@ -214,10 +214,10 @@ goto :pre_parse_args
 
     if "%RELEASE%"=="0" (
         set "buildUnixTime=%BUILD_UNIXTIME%"
-        call npm run build
+        call npm run build:release -- --confirm-release
         set "buildUnixTime="
     ) else (
-        call npm run build
+        call npm run build:release -- --confirm-release
     )
 
     goto :eof

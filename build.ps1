@@ -164,10 +164,10 @@ function Build-Frontend {
 
     if (-not $Release) {
         $env:buildUnixTime = $BuildUnixTime
-        npm run build
+        npm run build:release -- --confirm-release
         Remove-Item Env:\buildUnixTime -ErrorAction SilentlyContinue
     } else {
-        npm run build
+        npm run build:release -- --confirm-release
     }
 }
 

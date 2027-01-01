@@ -79,6 +79,8 @@ func setupRecTest(t *testing.T) *recTestEnv {
 		&models.ReconciliationPostedEvent{},
 		&models.ReconciliationAnchor{},
 		&models.ReconciliationBaseline{},
+		&models.ReconciliationBaselineHistory{},
+		&models.ReconciliationComponentClaim{},
 		&models.ReconciliationSetting{},
 		&models.ReconciliationRule{},
 		&models.ReconciliationReviewItem{},
@@ -92,6 +94,7 @@ func setupRecTest(t *testing.T) *recTestEnv {
 		{AccountId: 12, Uid: 1, Category: models.ACCOUNT_CATEGORY_VIRTUAL, Type: models.ACCOUNT_TYPE_SINGLE_ACCOUNT, Name: "微信零钱", DisplayOrder: 2, Icon: 1, Color: "123456", Currency: "CNY", Balance: -2200, CreatedUnixTime: now, UpdatedUnixTime: now},
 		{AccountId: 14, Uid: 1, Category: models.ACCOUNT_CATEGORY_VIRTUAL, Type: models.ACCOUNT_TYPE_SINGLE_ACCOUNT, Name: "支付宝余额", DisplayOrder: 3, Icon: 1, Color: "123456", Currency: "CNY", Balance: -1600, CreatedUnixTime: now, UpdatedUnixTime: now},
 		{AccountId: 15, Uid: 1, Category: models.ACCOUNT_CATEGORY_CREDIT_CARD, Type: models.ACCOUNT_TYPE_SINGLE_ACCOUNT, Name: "招行信用卡", DisplayOrder: 4, Icon: 1, Color: "123456", Currency: "CNY", Balance: 0, CreatedUnixTime: now, UpdatedUnixTime: now},
+		{AccountId: 17, Uid: 1, Category: models.ACCOUNT_CATEGORY_INVESTMENT, Type: models.ACCOUNT_TYPE_SINGLE_ACCOUNT, Name: "天天基金", DisplayOrder: 5, Icon: 1, Color: "123456", Currency: "CNY", Balance: 0, CreatedUnixTime: now, UpdatedUnixTime: now},
 	}
 	for _, account := range accounts {
 		_, err := session.Insert(account)
@@ -125,6 +128,18 @@ func setupRecTest(t *testing.T) *recTestEnv {
 	return env
 }
 
+func registerRecTestDatabaseCleanup(t *testing.T) {
+	t.Helper()
+	if datastore.Container.UserDataStore == nil {
+		return
+	}
+	if db, ok := datastore.Container.UserDataStore.Get(0).(*datastore.XOrmDatabase); ok {
+		t.Cleanup(func() {
+			_ = db.Close()
+		})
+	}
+}
+
 func fixtureData(t *testing.T, name string) []byte {
 	t.Helper()
 	data, err := os.ReadFile(filepath.Join("..", "..", "testdata", "reconciliation", "fixtures", name))
@@ -139,18 +154,6 @@ func requirePDFTool(t *testing.T) {
 	}
 	if _, err := exec.LookPath("pdftotext"); err != nil {
 		t.Skip("pdftotext is not installed")
-	}
-}
-
-func registerRecTestDatabaseCleanup(t *testing.T) {
-	t.Helper()
-	if datastore.Container.UserDataStore == nil {
-		return
-	}
-	if db, ok := datastore.Container.UserDataStore.Get(0).(*datastore.XOrmDatabase); ok {
-		t.Cleanup(func() {
-			_ = db.Close()
-		})
 	}
 }
 
@@ -242,7 +245,7 @@ func TestReconciliationFourSourceImportCommitAndReadback(t *testing.T) {
 		env.upload(batch.BatchId, item.fileId, item.kind, item.name, fixtureData(t, item.name))
 		fileIds = append(fileIds, item.fileId)
 	}
-	analyzed := env.analyze(batch.BatchId, fileIds, []string{"11", "12", "14", "15"})
+	analyzed := env.analyze(batch.BatchId, fileIds, []string{"11", "12", "14", "15", "17"})
 	assert.Equal(t, int32(5), analyzed.BatchRev)
 	preview := env.preview(batch.BatchId, analyzed.BatchRev)
 	require.Len(t, preview.Files, 4)
@@ -304,9 +307,10 @@ func TestReconciliationFourSourceImportCommitAndReadback(t *testing.T) {
 	assert.Equal(t, command.RequestId, byCommand.RequestId)
 
 	// Native ledger: 2 manual + 7 new transactions.
-	assert.Equal(t, int64(8), countTransactions(t, env.uid))
+	assert.Equal(t, int64(9), countTransactions(t, env.uid))
 	balances := accountBalances(t, env.uid)
 	assert.Equal(t, int64(45500), balances[11])
+	assert.Equal(t, int64(8000), balances[17])
 	assert.Equal(t, int64(-9000), balances[15])
 	assert.Equal(t, int64(-2200), balances[12])
 	assert.Equal(t, int64(-1600), balances[14])
@@ -314,11 +318,11 @@ func TestReconciliationFourSourceImportCommitAndReadback(t *testing.T) {
 	// Native transaction readback through the native service.
 	nativeTransactions, err := Transactions.GetAllTransactions(env.ctx, env.uid, 100, false)
 	require.NoError(t, err)
-	assert.Len(t, nativeTransactions, 8)
+	assert.Len(t, nativeTransactions, 9)
 
 	rows, err := Reconciliations.GetWorkspaceRows(env.ctx, env.uid, "")
 	require.NoError(t, err)
-	assert.Len(t, rows, 8)
+	assert.Len(t, rows, 9)
 	byTitle := make(map[string]*models.ReconciliationWorkspaceRow)
 	for _, row := range rows {
 		byTitle[row.Title] = row
@@ -337,7 +341,7 @@ func TestReconciliationFourSourceImportCommitAndReadback(t *testing.T) {
 
 	accounts, err := Reconciliations.GetWorkspaceAccounts(env.ctx, env.uid, "")
 	require.NoError(t, err)
-	require.Len(t, accounts, 4)
+	require.Len(t, accounts, 5)
 	assert.Equal(t, int64(-14500), accounts[0].Net)
 	assert.Equal(t, "complete", string(workspaceCoverageStatus(t, env, "11")))
 	coverage, err := Reconciliations.GetWorkspaceCoverage(env.ctx, env.uid, "")
@@ -379,7 +383,7 @@ func TestReconciliationFourSourceImportCommitAndReadback(t *testing.T) {
 	replay, err := env.commit("commit-1", batch.BatchId, analyzed.BatchRev, selected, ranges)
 	require.NoError(t, err)
 	assert.Equal(t, command.CommandId, replay.CommandId)
-	assert.Equal(t, int64(8), countTransactions(t, env.uid))
+	assert.Equal(t, int64(9), countTransactions(t, env.uid))
 
 	// Same requestId with a different payload is rejected.
 	_, err = env.commit("commit-1", batch.BatchId, analyzed.BatchRev, selected[:1], ranges)
@@ -392,7 +396,7 @@ func TestReconciliationFourSourceImportCommitAndReadback(t *testing.T) {
 	require.NoError(t, uuid.InitializeUuidGenerator(env.config))
 	rowsAfterRelogin, err := Reconciliations.GetWorkspaceRows(env.ctx, env.uid, "")
 	require.NoError(t, err)
-	assert.Len(t, rowsAfterRelogin, 8)
+	assert.Len(t, rowsAfterRelogin, 9)
 	balancesAfterRelogin := accountBalances(t, env.uid)
 	assert.Equal(t, int64(45500), balancesAfterRelogin[11])
 }
@@ -432,7 +436,7 @@ func runFourSourceImport(t *testing.T, env *recTestEnv) (*models.ReconciliationP
 		env.upload(batch.BatchId, item.fileId, item.kind, item.name, fixtureData(t, item.name))
 		fileIds = append(fileIds, item.fileId)
 	}
-	analyzed := env.analyze(batch.BatchId, fileIds, []string{"11", "12", "14", "15"})
+	analyzed := env.analyze(batch.BatchId, fileIds, []string{"11", "12", "14", "15", "17"})
 	preview := env.preview(batch.BatchId, analyzed.BatchRev)
 	command, err := env.commit("commit-main-"+batch.BatchId, batch.BatchId, analyzed.BatchRev, selectableIds(preview), fullMonthRanges(fileIds...))
 	require.NoError(t, err)
@@ -671,6 +675,26 @@ func TestReconciliationOpeningAnchorFlow(t *testing.T) {
 	ok, err := Reconciliations.SetAnchor(env.ctx, env.uid, &models.ReconciliationAnchorRequest{AccountId: "11", Period: "2026-12", Amount: "455.00"})
 	require.NoError(t, err)
 	assert.True(t, ok)
+
+	// The seeded account starts with an implicit 600.00 opening. Native account
+	// creation stores that as a MODIFY_BALANCE row; add the equivalent row
+	// before previewing so the preview version binds to it.
+	nowUnix := time.Now().Unix()
+	_, err = datastore.Container.UserDataStore.Choose(env.uid).NewSession(env.ctx).Insert(&models.Transaction{
+		TransactionId:        9900,
+		Uid:                  env.uid,
+		Type:                 models.TRANSACTION_DB_TYPE_MODIFY_BALANCE,
+		AccountId:            11,
+		RelatedAccountId:     11,
+		TransactionTime:      utils.GetMinTransactionTimeFromUnixTime(rc.DateAtNoonUnix("2026-12-01")),
+		TimezoneUtcOffset:    480,
+		Amount:               60000,
+		RelatedAccountAmount: 60000,
+		Comment:              "期初余额",
+		CreatedUnixTime:      nowUnix,
+		UpdatedUnixTime:      nowUnix,
+	})
+	require.NoError(t, err)
 
 	preview, err := Reconciliations.PreviewOpening(env.ctx, env.uid, &models.ReconciliationOpeningPreviewRequest{AccountId: "11", Period: "2026-12"})
 	require.NoError(t, err)
@@ -925,12 +949,12 @@ func findPreviewEvent(preview *models.ReconciliationPreviewResponse, group strin
 func TestReconciliationUndoReopenAndResume(t *testing.T) {
 	env := setupRecTest(t)
 	preview, _, _ := runFourSourceImport(t, env)
-	target := findPreviewEvent(preview, rc.GroupNew, "天天基金申购")
+	target := findPreviewEvent(preview, rc.GroupNew, "社区超市")
 	require.NotNil(t, target)
 
 	rows, err := Reconciliations.GetWorkspaceRows(env.ctx, env.uid, "")
 	require.NoError(t, err)
-	assert.Len(t, rows, 8)
+	assert.Len(t, rows, 9)
 	assert.Equal(t, int64(45500), accountBalances(t, env.uid)[11])
 
 	undoPreview, err := Reconciliations.PreviewUndo(env.ctx, env.uid, &models.ReconciliationUndoPreviewRequest{BatchSeq: 1})
@@ -945,8 +969,8 @@ func TestReconciliationUndoReopenAndResume(t *testing.T) {
 	assert.True(t, ok)
 	rows, err = Reconciliations.GetWorkspaceRows(env.ctx, env.uid, "")
 	require.NoError(t, err)
-	assert.Len(t, rows, 7)
-	assert.Equal(t, int64(53500), accountBalances(t, env.uid)[11])
+	assert.Len(t, rows, 8)
+	assert.Equal(t, int64(49000), accountBalances(t, env.uid)[11])
 
 	batches, err := Reconciliations.GetWorkspaceBatches(env.ctx, env.uid)
 	require.NoError(t, err)
@@ -981,8 +1005,8 @@ func TestReconciliationUndoReopenAndResume(t *testing.T) {
 	assert.True(t, ok)
 	rows, err = Reconciliations.GetWorkspaceRows(env.ctx, env.uid, "")
 	require.NoError(t, err)
-	assert.Len(t, rows, 7)
-	assert.Equal(t, int64(53500), accountBalances(t, env.uid)[11])
+	assert.Len(t, rows, 8)
+	assert.Equal(t, int64(49000), accountBalances(t, env.uid)[11])
 	batches, err = Reconciliations.GetWorkspaceBatches(env.ctx, env.uid)
 	require.NoError(t, err)
 	assert.Equal(t, 0, batches[0].Counts.Removed)
@@ -1004,7 +1028,7 @@ func TestReconciliationUndoReopenAndResume(t *testing.T) {
 	assert.True(t, ok)
 	rows, err = Reconciliations.GetWorkspaceRows(env.ctx, env.uid, "")
 	require.NoError(t, err)
-	assert.Len(t, rows, 8)
+	assert.Len(t, rows, 9)
 	assert.Equal(t, int64(45500), accountBalances(t, env.uid)[11])
 	batches, err = Reconciliations.GetWorkspaceBatches(env.ctx, env.uid)
 	require.NoError(t, err)
@@ -1021,7 +1045,7 @@ func TestReconciliationUndoReopenAndResume(t *testing.T) {
 func TestReconciliationUndoAfterResume(t *testing.T) {
 	env := setupRecTest(t)
 	preview, _, _ := runFourSourceImport(t, env)
-	target := findPreviewEvent(preview, rc.GroupNew, "天天基金申购")
+	target := findPreviewEvent(preview, rc.GroupNew, "社区超市")
 	require.NotNil(t, target)
 	ok, err := Reconciliations.UndoBatch(env.ctx, env.uid, &models.ReconciliationUndoRequest{
 		RequestId: "undo-first", BatchSeq: 1, EventIds: []string{target.EventId},
@@ -1042,8 +1066,8 @@ func TestReconciliationUndoAfterResume(t *testing.T) {
 	assert.True(t, ok)
 	rows, err := Reconciliations.GetWorkspaceRows(env.ctx, env.uid, "")
 	require.NoError(t, err)
-	assert.Len(t, rows, 7)
-	assert.Equal(t, int64(53500), accountBalances(t, env.uid)[11])
+	assert.Len(t, rows, 8)
+	assert.Equal(t, int64(49000), accountBalances(t, env.uid)[11])
 }
 
 func TestReconciliationUndoProtection(t *testing.T) {
@@ -1084,7 +1108,7 @@ func TestReconciliationUndoProtection(t *testing.T) {
 	assert.True(t, ok)
 	rows, err := Reconciliations.GetWorkspaceRows(env.ctx, env.uid, "")
 	require.NoError(t, err)
-	assert.Len(t, rows, 8)
+	assert.Len(t, rows, 9)
 	for _, row := range rows {
 		if row.Title == "巷口面馆 工作午餐" {
 			assert.Equal(t, "手工记录", row.Source)
@@ -1110,13 +1134,13 @@ func TestReconciliationUndoProtection(t *testing.T) {
 func TestReconciliationUndoProtectsManualEdits(t *testing.T) {
 	env := setupRecTest(t)
 	preview, _, _ := runFourSourceImport(t, env)
-	event := findPreviewEvent(preview, rc.GroupNew, "天天基金申购")
+	event := findPreviewEvent(preview, rc.GroupNew, "青禾百货-储蓄卡出资")
 	require.NotNil(t, event)
 	rows, err := Reconciliations.GetWorkspaceRows(env.ctx, env.uid, "")
 	require.NoError(t, err)
 	var targetId int64
 	for _, row := range rows {
-		if row.Title == "天天基金申购" {
+		if row.Title == "青禾百货-储蓄卡出资" {
 			targetId, err = strconv.ParseInt(row.Id, 10, 64)
 			require.NoError(t, err)
 		}
@@ -1301,10 +1325,10 @@ func TestReconciliationSameAmountCompetitionIsQuestion(t *testing.T) {
 	env := setupRecTest(t)
 	batch, err := Reconciliations.CreateBatch(env.ctx, env.uid)
 	require.NoError(t, err)
-	csv := []byte("date,description,amount\n" +
-		"2026-12-15,巷口面馆 工作午餐,-22.00\n" +
-		"2026-12-15,巷口面馆 工作午餐,-22.00\n")
-	env.upload(batch.BatchId, "competition", rc.SourceKindWechat, "competition.csv", csv)
+	csv := []byte("交易时间,交易分类,交易对方,商品说明,收/支,金额,收/付款方式,交易状态,交易订单号\n" +
+		"2026-12-15 12:00:00,餐饮,巷口面馆,工作午餐,支出,22.00,零钱,交易成功,WX-COMPETE-1\n" +
+		"2026-12-15 12:00:00,餐饮,巷口面馆,工作午餐,支出,22.00,零钱,交易成功,WX-COMPETE-2\n")
+	env.upload(batch.BatchId, "competition", rc.SourceKindAlipay, "competition.csv", csv)
 	rev := env.analyze(batch.BatchId, []string{"competition"}, []string{"11", "12", "14", "15"}).BatchRev
 	preview := env.preview(batch.BatchId, rev)
 	require.Len(t, preview.Events, 2)
@@ -1359,17 +1383,37 @@ func TestReconciliationPlatformComponentEvidencePreventsDuplicate(t *testing.T) 
 	assert.Equal(t, int64(55000), accountBalances(t, env.uid)[11])
 	assert.Equal(t, int64(-4700), accountBalances(t, env.uid)[12])
 
-	// A later bank upload still resolves to the already posted platform component.
+	// Re-uploading the same bank evidence resolves to the already claimed
+	// platform component; a different bank row is not silently swallowed.
 	nextBatch, err := Reconciliations.CreateBatch(env.ctx, env.uid)
 	require.NoError(t, err)
-	nextBankCsv := []byte("date,description,amount\n2026-12-06,组合支付-储蓄卡出资-再次,-50.00\n")
+	// Add an unrelated row so the file fingerprint differs while the claimed
+	// bank row keeps the same source key.
+	nextBankCsv := []byte("date,description,amount\n2026-12-06,组合支付-储蓄卡出资,-50.00\n2026-12-07,其他流水,-1.00\n")
 	env.upload(nextBatch.BatchId, "bank2", rc.SourceKindSavings, "bank2.csv", nextBankCsv)
 	rev2 := env.analyze(nextBatch.BatchId, []string{"bank2"}, []string{"11", "12", "14", "15"}).BatchRev
 	preview2 := env.preview(nextBatch.BatchId, rev2)
-	require.Len(t, preview2.Events, 1)
-	assert.Equal(t, rc.GroupIgnore, preview2.Events[0].Group)
-	assert.Contains(t, preview2.Events[0].Reason, "平台订单出资分量")
+	require.Len(t, preview2.Events, 2)
+	foundIgnored := false
+	for _, event := range preview2.Events {
+		if event.Amount == -5000 {
+			foundIgnored = true
+			assert.Equal(t, rc.GroupIgnore, event.Group)
+			assert.Contains(t, event.Reason, "平台订单出资分量")
+		}
+	}
+	assert.True(t, foundIgnored)
 	assert.Equal(t, int64(4), countTransactions(t, env.uid))
+
+	thirdBatch, err := Reconciliations.CreateBatch(env.ctx, env.uid)
+	require.NoError(t, err)
+	thirdBankCsv := []byte("date,description,amount\n2026-12-06,组合支付-储蓄卡出资-再次,-50.00\n")
+	env.upload(thirdBatch.BatchId, "bank3", rc.SourceKindSavings, "bank3.csv", thirdBankCsv)
+	rev3 := env.analyze(thirdBatch.BatchId, []string{"bank3"}, []string{"11", "12", "14", "15"}).BatchRev
+	preview3 := env.preview(thirdBatch.BatchId, rev3)
+	require.Len(t, preview3.Events, 1)
+	assert.Equal(t, rc.GroupQuestion, preview3.Events[0].Group)
+	assert.Contains(t, preview3.Events[0].Reason, "平台出资分量已由其他银行流水认领")
 }
 
 func TestReconciliationHistoricalMultiSourceImportAndPeriodReadback(t *testing.T) {
@@ -1413,7 +1457,7 @@ func TestReconciliationHistoricalMultiSourceImportAndPeriodReadback(t *testing.T
 			fileId: "file-wechat-nov",
 			kind:   rc.SourceKindWechat,
 			name:   "wechat-2026-11.csv",
-			data:   []byte("date,description,amount\n2026-11-15,历史午餐,-30.00\n"),
+			data:   []byte("date,description,amount,payment\n2026-11-15,历史午餐,-30.00,零钱\n"),
 			start:  "2026-11-01",
 			end:    "2026-11-30",
 		},
@@ -1421,7 +1465,7 @@ func TestReconciliationHistoricalMultiSourceImportAndPeriodReadback(t *testing.T
 			fileId: "file-alipay-nov",
 			kind:   rc.SourceKindAlipay,
 			name:   "alipay-2026-11.csv",
-			data:   []byte("date,description,amount\n2026-11-16,历史图书,-18.00\n"),
+			data:   []byte("date,description,amount,payment\n2026-11-16,历史图书,-18.00,余额\n"),
 			start:  "2026-11-01",
 			end:    "2026-11-30",
 		},

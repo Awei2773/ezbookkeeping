@@ -95,6 +95,21 @@ func TestBuildSourceKeyStableAndOccurrenceAware(t *testing.T) {
 
 	platformRow := &ParsedRow{BookDay: "2026-12-15", AmountMinor: -1000, Description: "same", ExternalId: "ORDER-1"}
 	assert.Equal(t, BuildSourceKey(SourceKindWechat, 12, platformRow, 1), BuildSourceKey(SourceKindWechat, 12, platformRow, 2))
+
+	// A stable order id keeps its identity when amount, day or description changes.
+	changed := &ParsedRow{BookDay: "2026-12-16", AmountMinor: -1900, Description: "changed", ExternalId: "ORDER-1"}
+	assert.Equal(t, BuildSourceKey(SourceKindWechat, 12, platformRow, 1), BuildSourceKey(SourceKindWechat, 12, changed, 1))
+	refundRow := &ParsedRow{BookDay: "2026-12-16", AmountMinor: 500, Description: "refund", ExternalId: "ORDER-1", IsRefund: true}
+	assert.NotEqual(t, BuildSourceKey(SourceKindWechat, 12, platformRow, 1), BuildSourceKey(SourceKindWechat, 12, refundRow, 1))
+
+	// Bank rows use the running balance to separate same-day equal rows.
+	balanceA := int64(99000)
+	balanceB := int64(98000)
+	bankA := &ParsedRow{BookDay: "2026-12-15", AmountMinor: -1000, Description: "same", BalanceAfter: &balanceA}
+	bankB := &ParsedRow{BookDay: "2026-12-15", AmountMinor: -1000, Description: "same", BalanceAfter: &balanceB}
+	assert.NotEqual(t, BuildSourceKey(SourceKindSavings, 11, bankA, 1), BuildSourceKey(SourceKindSavings, 11, bankB, 1))
+	renamed := &ParsedRow{BookDay: "2026-12-15", AmountMinor: -1000, Description: "renamed", BalanceAfter: &balanceA}
+	assert.Equal(t, BuildSourceKey(SourceKindSavings, 11, bankA, 1), BuildSourceKey(SourceKindSavings, 11, renamed, 1))
 }
 
 func TestValidateFileRange(t *testing.T) {

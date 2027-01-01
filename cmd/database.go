@@ -190,6 +190,8 @@ func updateAllDatabaseTablesStructure(c *core.CliContext) error {
 		new(models.ReconciliationPostedEvent),
 		new(models.ReconciliationAnchor),
 		new(models.ReconciliationBaseline),
+		new(models.ReconciliationBaselineHistory),
+		new(models.ReconciliationComponentClaim),
 		new(models.ReconciliationSetting),
 		new(models.ReconciliationRule),
 		new(models.ReconciliationReviewItem),

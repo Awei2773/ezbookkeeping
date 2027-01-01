@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
@@ -70,6 +71,29 @@ func (s *ReconciliationService) generateId(prefix string) string {
 		return fmt.Sprintf("%s-%d", prefix, time.Now().UnixNano())
 	}
 	return prefix + "-" + hex.EncodeToString(buffer)
+}
+
+// sourceOccurrenceKey must use exactly the same evidence fields that
+// BuildSourceKey uses for rows without an external id. Otherwise a partial-day
+// file and a full-day file can assign different occurrences to the same row.
+func sourceOccurrenceKey(kind string, accountId int64, row *rc.ParsedRow) string {
+	parts := []string{
+		kind,
+		strconv.FormatInt(accountId, 10),
+		row.BookDay,
+		strconv.FormatInt(row.AmountMinor, 10),
+		strings.TrimSpace(row.ExternalId),
+	}
+	if row.BalanceAfter != nil {
+		parts = append(parts, "bal", strconv.FormatInt(*row.BalanceAfter, 10))
+	} else {
+		parts = append(parts, strings.TrimSpace(row.FullText()))
+	}
+	parts = append(parts, strings.TrimSpace(row.Currency))
+	if row.IsRefund {
+		parts = append(parts, "refund")
+	}
+	return strings.Join(parts, "|")
 }
 
 func (s *ReconciliationService) ensureReadable() error {
@@ -330,6 +354,8 @@ func (s *ReconciliationService) UploadFile(c core.Context, uid int64, batchId st
 		existing.StoragePath = storagePath
 		existing.Status = "uploaded"
 		existing.Error = ""
+		existing.AccountId = 0
+		existing.AccountConfirmed = false
 		existing.Template = ""
 		existing.Pages = 0
 		existing.RowCount = 0
@@ -341,7 +367,7 @@ func (s *ReconciliationService) UploadFile(c core.Context, uid int64, batchId st
 		existing.Duplicate = false
 		existing.Note = ""
 		existing.UpdatedUnixTime = now
-		_, err = db.NewSession(c).Cols("name", "kind", "size", "sha256", "storage_path", "status", "error", "template", "pages", "row_count", "total", "range_start", "range_end", "declared_range_start", "declared_range_end", "duplicate", "note", "updated_unix_time").Where("uid=? AND file_row_id=?", uid, existing.FileRowId).Update(existing)
+		_, err = db.NewSession(c).Cols("name", "kind", "size", "sha256", "storage_path", "status", "error", "account_id", "account_confirmed", "template", "pages", "row_count", "total", "range_start", "range_end", "declared_range_start", "declared_range_end", "duplicate", "note", "updated_unix_time").Where("uid=? AND file_row_id=?", uid, existing.FileRowId).Update(existing)
 		if err != nil {
 			return nil, err
 		}
@@ -449,7 +475,7 @@ func (s *ReconciliationService) flushPreviewUpdates(c core.Context, uid int64, b
 	db := s.UserDataDB(uid)
 	for _, file := range fileRecords {
 		file.UpdatedUnixTime = s.now()
-		_, err := db.NewSession(c).Cols("kind", "account_id", "status", "error", "duplicate", "note", "range_start", "range_end", "declared_range_start", "declared_range_end", "template", "pages", "row_count", "total", "updated_unix_time").Where("uid=? AND file_row_id=?", uid, file.FileRowId).Update(file)
+		_, err := db.NewSession(c).Cols("kind", "account_id", "account_confirmed", "status", "error", "duplicate", "note", "range_start", "range_end", "declared_range_start", "declared_range_end", "template", "pages", "row_count", "total", "updated_unix_time").Where("uid=? AND file_row_id=?", uid, file.FileRowId).Update(file)
 		if err != nil {
 			return err
 		}
@@ -457,12 +483,12 @@ func (s *ReconciliationService) flushPreviewUpdates(c core.Context, uid int64, b
 	return nil
 }
 
-func (s *ReconciliationService) resolveAccountForKind(c core.Context, uid int64, accounts []*models.Account, selected map[int64]bool, kind string) (int64, error) {
+func (s *ReconciliationService) resolveAccountForKind(c core.Context, uid int64, accounts []*models.Account, selected map[int64]bool, kind string, saveBinding bool) (int64, error) {
 	// Persisted binding wins if still valid and selected.
 	if raw, exists, err := s.getSetting(c, uid, "binding:"+kind); err == nil && exists {
 		if id, parseErr := strconv.ParseInt(raw, 10, 64); parseErr == nil && id > 0 {
 			for _, account := range accounts {
-				if account.AccountId == id && !account.Deleted && (len(selected) == 0 || selected[id]) {
+				if account.AccountId == id && !account.Deleted && sourceKindAcceptsAccount(kind, account) && (len(selected) == 0 || selected[id]) {
 					return id, nil
 				}
 			}
@@ -478,13 +504,20 @@ func (s *ReconciliationService) resolveAccountForKind(c core.Context, uid int64,
 		}
 		candidates = append(candidates, account)
 	}
-	choose := func(predicate func(*models.Account) bool) int64 {
+	pickUnique := func(list []*models.Account) int64 {
+		if len(list) != 1 {
+			return 0
+		}
+		return list[0].AccountId
+	}
+	filter := func(predicate func(*models.Account) bool) []*models.Account {
+		result := make([]*models.Account, 0)
 		for _, account := range candidates {
 			if predicate(account) {
-				return account.AccountId
+				result = append(result, account)
 			}
 		}
-		return 0
+		return result
 	}
 	nameContains := func(account *models.Account, needles ...string) bool {
 		for _, needle := range needles {
@@ -497,35 +530,69 @@ func (s *ReconciliationService) resolveAccountForKind(c core.Context, uid int64,
 	var id int64
 	switch kind {
 	case rc.SourceKindSavings:
-		id = choose(func(a *models.Account) bool {
-			return a.Category != models.ACCOUNT_CATEGORY_CREDIT_CARD && (nameContains(a, "储蓄", "活期", "招行", "银行") || a.Category == models.ACCOUNT_CATEGORY_CHECKING_ACCOUNT || a.Category == models.ACCOUNT_CATEGORY_SAVINGS_ACCOUNT || a.Category == models.ACCOUNT_CATEGORY_CASH)
+		// Cash is never a bank statement's account. A cash account that happens
+		// to sort first must not absorb a savings-card statement.
+		bankLike := filter(func(a *models.Account) bool {
+			return sourceKindAcceptsAccount(rc.SourceKindSavings, a)
 		})
+		cmb := make([]*models.Account, 0)
+		for _, account := range bankLike {
+			if nameContains(account, "招行", "招商") {
+				cmb = append(cmb, account)
+			}
+		}
+		id = pickUnique(cmb)
 		if id == 0 {
-			id = choose(func(a *models.Account) bool {
-				return a.Category == models.ACCOUNT_CATEGORY_CHECKING_ACCOUNT || a.Category == models.ACCOUNT_CATEGORY_SAVINGS_ACCOUNT
-			})
+			id = pickUnique(bankLike)
 		}
 	case rc.SourceKindCard:
-		id = choose(func(a *models.Account) bool {
-			return a.Category == models.ACCOUNT_CATEGORY_CREDIT_CARD || nameContains(a, "信用卡")
-		})
+		id = pickUnique(filter(func(a *models.Account) bool {
+			return sourceKindAcceptsAccount(rc.SourceKindCard, a)
+		}))
 	case rc.SourceKindWechat:
-		id = choose(func(a *models.Account) bool { return nameContains(a, "微信") })
+		id = pickUnique(filter(func(a *models.Account) bool {
+			return sourceKindAcceptsAccount(rc.SourceKindWechat, a) && nameContains(a, "微信")
+		}))
 		if id == 0 {
-			id = choose(func(a *models.Account) bool { return a.Category == models.ACCOUNT_CATEGORY_VIRTUAL })
+			id = pickUnique(filter(func(a *models.Account) bool {
+				return sourceKindAcceptsAccount(rc.SourceKindWechat, a) && a.Category == models.ACCOUNT_CATEGORY_VIRTUAL && !nameContains(a, "支付宝")
+			}))
 		}
 	case rc.SourceKindAlipay:
-		id = choose(func(a *models.Account) bool { return nameContains(a, "支付宝") })
+		id = pickUnique(filter(func(a *models.Account) bool {
+			return sourceKindAcceptsAccount(rc.SourceKindAlipay, a) && nameContains(a, "支付宝")
+		}))
 		if id == 0 {
-			id = choose(func(a *models.Account) bool {
-				return a.Category == models.ACCOUNT_CATEGORY_VIRTUAL && !nameContains(a, "微信")
-			})
+			id = pickUnique(filter(func(a *models.Account) bool {
+				return sourceKindAcceptsAccount(rc.SourceKindAlipay, a) && a.Category == models.ACCOUNT_CATEGORY_VIRTUAL && !nameContains(a, "微信")
+			}))
 		}
 	}
-	if id > 0 {
+	if id > 0 && saveBinding {
 		_ = s.saveSetting(c, uid, "binding:"+kind, strconv.FormatInt(id, 10))
 	}
 	return id, nil
+}
+
+func sourceKindAccountCandidates(kind string, accounts []*models.Account) []*models.ReconciliationAccountCandidate {
+	candidates := make([]*models.ReconciliationAccountCandidate, 0)
+	for _, account := range accounts {
+		if account == nil || account.Deleted || account.Hidden || !sourceKindAcceptsAccount(kind, account) {
+			continue
+		}
+		candidates = append(candidates, &models.ReconciliationAccountCandidate{
+			AccountId: strconv.FormatInt(account.AccountId, 10),
+			Name:      account.Name,
+			Kind:      fundingAccountKind(account),
+		})
+	}
+	sort.SliceStable(candidates, func(i, j int) bool {
+		if candidates[i].Name == candidates[j].Name {
+			return candidates[i].AccountId < candidates[j].AccountId
+		}
+		return candidates[i].Name < candidates[j].Name
+	})
+	return candidates
 }
 
 func splitAllRows(files []*models.ReconciliationFile, parsed map[string]*rc.ParsedFile) []*rowsWithFile {
@@ -550,16 +617,21 @@ type rowsWithFile struct {
 	Row  *rc.ParsedRow
 }
 
-func buildPreviewFile(file *models.ReconciliationFile) *models.ReconciliationPreviewFile {
+func buildPreviewFile(file *models.ReconciliationFile, accountCandidates []*models.ReconciliationAccountCandidate) *models.ReconciliationPreviewFile {
 	view := &models.ReconciliationPreviewFile{
-		FileId:   file.ClientFileId,
-		Name:     file.Name,
-		Kind:     file.Kind,
-		Template: file.Template,
-		Pages:    file.Pages,
-		Count:    file.RowCount,
-		Total:    file.Total,
-		Status:   "ok",
+		FileId:            file.ClientFileId,
+		Name:              file.Name,
+		Kind:              file.Kind,
+		Template:          file.Template,
+		Pages:             file.Pages,
+		Count:             file.RowCount,
+		Total:             file.Total,
+		Status:            "ok",
+		AccountConfirmed:  file.AccountConfirmed,
+		AccountCandidates: accountCandidates,
+	}
+	if file.AccountId > 0 {
+		view.AccountId = strconv.FormatInt(file.AccountId, 10)
 	}
 	if file.DeclaredRangeStart != "" && file.DeclaredRangeEnd != "" {
 		view.DeclaredRange = file.DeclaredRangeStart + " ~ " + file.DeclaredRangeEnd
@@ -574,6 +646,8 @@ func buildPreviewFile(file *models.ReconciliationFile) *models.ReconciliationPre
 		view.Error = file.Error
 		view.Count = 0
 		view.Total = "0.00"
+		view.AccountId = ""
+		view.AccountConfirmed = false
 	}
 	if file.Duplicate {
 		view.Duplicate = true
@@ -810,9 +884,19 @@ func (s *ReconciliationService) buildPreviewCoverage(c core.Context, uid int64, 
 	return matrix, nil
 }
 
+type analyzeBatchOptions struct {
+	fileAccounts  map[string]int64
+	fileRanges    map[string]*models.ReconciliationFileRange
+	markConfirmed bool
+}
+
 func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *models.ReconciliationAnalyzeRequest) (*models.ReconciliationAnalyzeResult, error) {
 	unlock := s.lockUser(uid)
 	defer unlock()
+	return s.analyzeBatch(c, uid, req, analyzeBatchOptions{})
+}
+
+func (s *ReconciliationService) analyzeBatch(c core.Context, uid int64, req *models.ReconciliationAnalyzeRequest, options analyzeBatchOptions) (*models.ReconciliationAnalyzeResult, error) {
 	if err := s.ensureWritable(); err != nil {
 		return nil, err
 	}
@@ -829,9 +913,11 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 	}
 	selected := make(map[int64]bool)
 	ownedAccounts := make(map[int64]bool)
+	accountById := make(map[int64]*models.Account)
 	for _, account := range accounts {
 		if account != nil && !account.Deleted {
 			ownedAccounts[account.AccountId] = true
+			accountById[account.AccountId] = account
 		}
 	}
 	for _, raw := range req.AccountIds {
@@ -852,6 +938,15 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 	if err != nil {
 		return nil, err
 	}
+	knownFiles := make(map[string]bool)
+	for _, file := range files {
+		knownFiles[file.ClientFileId] = true
+	}
+	for fileId := range options.fileAccounts {
+		if !knownFiles[fileId] {
+			return nil, errs.ErrReconciliationFileNotFound
+		}
+	}
 	requested := make(map[string]bool)
 	if len(req.FileIds) > 0 {
 		known := make(map[string]bool)
@@ -868,7 +963,13 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 
 	batch.Rev++
 	batch.Status = "preview"
+	batch.RequireAccountConfirmation = req.RequireAccountConfirmation
 	batch.UpdatedUnixTime = s.now()
+	ledgerEpoch, epochErr := s.currentLedgerEpoch(c, uid)
+	if epochErr != nil {
+		return nil, epochErr
+	}
+	batch.LedgerEpoch = ledgerEpoch
 	accountIdStrings := make([]string, 0, len(selected))
 	for id := range selected {
 		accountIdStrings = append(accountIdStrings, strconv.FormatInt(id, 10))
@@ -895,6 +996,8 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 		if readErr != nil {
 			file.Status = "error"
 			file.Error = "原件不可读，请重新上传"
+			file.AccountId = 0
+			file.AccountConfirmed = false
 			file.RowCount = 0
 			file.Total = "0.00"
 			file.RangeStart = ""
@@ -908,6 +1011,8 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 		if parseErr != nil {
 			file.Status = "error"
 			file.Error = parseErr.Error()
+			file.AccountId = 0
+			file.AccountConfirmed = false
 			file.RowCount = 0
 			file.Total = "0.00"
 			file.RangeStart = ""
@@ -925,6 +1030,10 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 		file.DeclaredRangeEnd = parsedFile.DeclaredRangeEnd
 		file.RangeStart = parsedFile.RangeStart
 		file.RangeEnd = parsedFile.RangeEnd
+		if rangeOverride := options.fileRanges[file.ClientFileId]; rangeOverride != nil {
+			file.RangeStart = rangeOverride.Start
+			file.RangeEnd = rangeOverride.End
+		}
 		file.Total = rc.FormatMinor(parsedFile.TotalMinor)
 		if file.Duplicate {
 			file.RowCount = 0
@@ -935,17 +1044,39 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 			file.RowCount = int32(len(parsedFile.Rows))
 			file.Note = ""
 		}
-		accountId, accountErr := s.resolveAccountForKind(c, uid, accounts, selected, file.Kind)
-		if accountErr != nil {
-			return nil, accountErr
+		var accountId int64
+		if forcedId, exists := options.fileAccounts[file.ClientFileId]; exists {
+			forcedAccount := accountById[forcedId]
+			if forcedAccount == nil {
+				return nil, errs.ErrReconciliationAccountNotFound
+			}
+			if forcedAccount.Hidden || !sourceKindAcceptsAccount(file.Kind, forcedAccount) {
+				return nil, errs.ErrReconciliationConflict
+			}
+			accountId = forcedId
+		} else {
+			var accountErr error
+			accountId, accountErr = s.resolveAccountForKind(c, uid, accounts, selected, file.Kind, !req.RequireAccountConfirmation)
+			if accountErr != nil {
+				return nil, accountErr
+			}
 		}
 		if accountId == 0 {
-			file.Status = "error"
-			file.Error = "未找到该来源绑定的账户，请先在原生账户中创建对应账户"
-			file.RowCount = 0
-			file.Total = "0.00"
+			file.AccountId = 0
+			file.AccountConfirmed = false
+			if !req.RequireAccountConfirmation {
+				file.Status = "error"
+				file.Error = "未找到该来源绑定的账户，请先在原生账户中创建对应账户"
+				file.RowCount = 0
+				file.Total = "0.00"
+			}
 		} else {
 			file.AccountId = accountId
+			if req.RequireAccountConfirmation {
+				file.AccountConfirmed = options.markConfirmed
+			} else {
+				file.AccountConfirmed = true
+			}
 			if !file.Duplicate {
 				parsed[file.FileRowId] = parsedFile
 			}
@@ -954,6 +1085,28 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 	}
 	if err = s.flushPreviewUpdates(c, uid, batch, fileRecords); err != nil {
 		return nil, err
+	}
+	// The preview coverage describes the statement range actually parsed, not
+	// the wall-clock month. Importing a historical or future statement must not
+	// show an empty current-month coverage matrix.
+	previewPeriod := ""
+	for _, file := range fileRecords {
+		if file == nil || file.Status != "ok" || file.Duplicate || len(file.RangeEnd) < 7 {
+			continue
+		}
+		period := file.RangeEnd[:7]
+		if rc.IsValidPeriod(period) && (previewPeriod == "" || period > previewPeriod) {
+			previewPeriod = period
+		}
+	}
+	if previewPeriod == "" {
+		previewPeriod = currentPeriod()
+	}
+	if previewPeriod != batch.Period {
+		batch.Period = previewPeriod
+		if _, err = s.UserDataDB(uid).NewSession(c).Cols("period").Where("uid=? AND batch_id=?", uid, batch.BatchId).Update(batch); err != nil {
+			return nil, err
+		}
 	}
 	// Reload all files so the preview lists every file in the batch, including previously uploaded ones.
 	files, err = s.getFilesByBatch(c, uid, req.BatchId)
@@ -973,7 +1126,11 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 	events := make([]*models.ReconciliationPreviewEvent, 0, len(rows))
 	eventRows := make([]*rowsWithFile, 0, len(rows))
 	counts := &models.ReconciliationPreviewCounts{}
-	seenSourceKeys := make(map[string]bool)
+	type seenSource struct {
+		amount   int64
+		isRefund bool
+	}
+	seenSourceKeys := make(map[string]seenSource)
 	usedNativeIds := make(map[int64]bool)
 	occurrenceByFile := make(map[string]map[string]int)
 	reviewItems := make([]*models.ReconciliationReviewItem, 0)
@@ -985,7 +1142,7 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 		if account == nil || account.Deleted || account.Hidden || account.Type != models.ACCOUNT_TYPE_SINGLE_ACCOUNT {
 			continue
 		}
-		fundingAccounts = append(fundingAccounts, rc.FundingAccount{AccountId: account.AccountId, Name: account.Name, Kind: accountKindName(account)})
+		fundingAccounts = append(fundingAccounts, rc.FundingAccount{AccountId: account.AccountId, Name: account.Name, Kind: fundingAccountKind(account)})
 		accountNameById[account.AccountId] = account.Name
 	}
 
@@ -1004,7 +1161,7 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 			if row == nil || file == nil {
 				continue
 			}
-			occurrenceKey := fmt.Sprintf("%s|%d|%s|%d|%s|%s", file.Kind, file.AccountId, row.BookDay, row.AmountMinor, row.ExternalId, strings.TrimSpace(row.FullText()))
+			occurrenceKey := sourceOccurrenceKey(file.Kind, file.AccountId, row)
 			if preOccurrence[file.FileRowId] == nil {
 				preOccurrence[file.FileRowId] = make(map[string]int)
 			}
@@ -1017,6 +1174,9 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 			}
 			preSeen[sourceKey] = true
 			if row.AmountMinor == 0 || row.DeclaredClosed || row.IsRefund {
+				continue
+			}
+			if investmentTransferDirection(row) != "" {
 				continue
 			}
 			if posting, exists := postingBySource[sourceKey]; exists && posting != nil {
@@ -1082,7 +1242,7 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 		if row == nil || file == nil {
 			continue
 		}
-		occurrenceKey := fmt.Sprintf("%s|%d|%s|%d|%s|%s", file.Kind, file.AccountId, row.BookDay, row.AmountMinor, row.ExternalId, strings.TrimSpace(row.FullText()))
+		occurrenceKey := sourceOccurrenceKey(file.Kind, file.AccountId, row)
 		if occurrenceByFile[file.FileRowId] == nil {
 			occurrenceByFile[file.FileRowId] = make(map[string]int)
 		}
@@ -1093,8 +1253,14 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 		decision := rc.GroupingDecision{}
 		primaryAccountId := file.AccountId
 		var resolvedComponents []*rc.FundingComponent
-		if seenSourceKeys[sourceKey] {
-			decision = rc.GroupingDecision{Group: rc.GroupIgnore, Reason: "同一流水在本批次重复出现，不重复入账"}
+		transferDirection := ""
+		transferAccountId := int64(0)
+		if previous, exists := seenSourceKeys[sourceKey]; exists {
+			if previous.amount == row.AmountMinor && previous.isRefund == row.IsRefund {
+				decision = rc.GroupingDecision{Group: rc.GroupIgnore, Reason: "同一流水在本批次重复出现，不重复入账"}
+			} else {
+				decision = rc.GroupingDecision{Group: rc.GroupQuestion, Reason: "同一订单/流水在本批次出现不同金额或动作，需人工裁决"}
+			}
 		} else if posting, exists := postingBySource[sourceKey]; exists && posting != nil {
 			switch postingStatus(posting) {
 			case "undone":
@@ -1131,11 +1297,50 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 			}
 			if fundingReason != "" {
 				decision = rc.GroupingDecision{Group: rc.GroupQuestion, Reason: fundingReason}
+			} else if direction := investmentTransferDirection(row); direction != "" {
+				primaryAccountId = resolvedComponents[0].AccountId
+				if direction == "invalid" {
+					decision = rc.GroupingDecision{Group: rc.GroupQuestion, Reason: "投资本金方向与金额符号不符，需人工裁决"}
+				} else if len(resolvedComponents) != 1 {
+					decision = rc.GroupingDecision{Group: rc.GroupQuestion, Reason: "投资本金转账需要单一资金分量，需人工裁决"}
+				} else if target := resolveInvestmentAccount(row, accounts, selected); target <= 0 {
+					decision = rc.GroupingDecision{Group: rc.GroupQuestion, Reason: "无法确定投资账户，需人工裁决"}
+				} else if target == resolvedComponents[0].AccountId {
+					decision = rc.GroupingDecision{Group: rc.GroupQuestion, Reason: "投资账户与资金账户相同，需人工裁决"}
+				} else {
+					sourceAccountId, destinationAccountId := resolvedComponents[0].AccountId, target
+					if direction == "in" {
+						sourceAccountId, destinationAccountId = target, resolvedComponents[0].AccountId
+					}
+					matchedIds, owned, ambiguous, transferErr := s.findMatchingNativeTransfer(c, uid, sourceAccountId, destinationAccountId, absMinor(row.AmountMinor), row.BookDay)
+					if transferErr != nil {
+						return nil, transferErr
+					}
+					if ambiguous {
+						decision = rc.GroupingDecision{Group: rc.GroupQuestion, Reason: "存在多笔相同投资转账，需人工裁决"}
+					} else if owned {
+						decision = rc.GroupingDecision{Group: rc.GroupQuestion, Reason: "相同金额/日期的投资转账已被其他订单占用，需人工裁决"}
+					} else if len(matchedIds) == 2 {
+						transferDirection = direction
+						transferAccountId = target
+						decision = rc.GroupingDecision{Group: rc.GroupMerge, MatchedTransactionIds: int64SliceToStrings(matchedIds)}
+					} else {
+						transferDirection = direction
+						transferAccountId = target
+						decision = rc.GroupingDecision{Group: rc.GroupNew}
+					}
+				}
 			} else if preDecision, exists := preDecisions[index]; exists {
+				if len(resolvedComponents) == 1 {
+					primaryAccountId = resolvedComponents[0].AccountId
+				}
 				decision = preDecision
 			} else if row.IsRefund {
 				// Refunds are linked to their original event in the second pass; never
 				// merge them blindly with an unrelated native transaction.
+				if len(resolvedComponents) == 1 {
+					primaryAccountId = resolvedComponents[0].AccountId
+				}
 				decision = rc.GroupingDecision{Group: rc.GroupNew}
 			} else if len(resolvedComponents) > 1 {
 				primaryAccountId = resolvedComponents[0].AccountId
@@ -1167,7 +1372,7 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 				decision = rc.GroupingDecision{Group: rc.GroupQuestion, Reason: "无法确定出资分量"}
 			}
 		}
-		seenSourceKeys[sourceKey] = true
+		seenSourceKeys[sourceKey] = seenSource{amount: row.AmountMinor, isRefund: row.IsRefund}
 		if decision.Group == rc.GroupMerge {
 			for _, idText := range decision.MatchedTransactionIds {
 				if id, parseErr := strconv.ParseInt(idText, 10, 64); parseErr == nil {
@@ -1226,6 +1431,8 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 			IsRefund:              row.IsRefund,
 			ExternalId:            row.ExternalId,
 			RelatedExternalId:     row.RelatedExternalId,
+			TransferAccountId:     formatOptionalId(transferAccountId),
+			TransferDirection:     transferDirection,
 		}
 		if decision.Group == rc.GroupNew {
 			components := make([]*models.ReconciliationPreviewComponent, 0, len(resolvedComponents))
@@ -1246,6 +1453,22 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 			}
 			event.Components = components
 			event.NewRowCount = len(components)
+		}
+		if transferAccountId > 0 && decision.Group == rc.GroupNew && len(resolvedComponents) == 1 {
+			primary := resolvedComponents[0].AccountId
+			sourceAccount, destinationAccount := primary, transferAccountId
+			if transferDirection == "in" {
+				sourceAccount, destinationAccount = transferAccountId, primary
+			}
+			absAmount := row.AmountMinor
+			if absAmount < 0 {
+				absAmount = -absAmount
+			}
+			event.Components = []*models.ReconciliationPreviewComponent{
+				{AccountId: strconv.FormatInt(sourceAccount, 10), CategoryId: formatOptionalId(categoryId), SourceAmount: -absAmount, Description: eventName},
+				{AccountId: strconv.FormatInt(destinationAccount, 10), CategoryId: formatOptionalId(categoryId), SourceAmount: absAmount, Description: eventName},
+			}
+			event.NewRowCount = 2
 		}
 		if decision.Group == rc.GroupIgnore {
 			if decision.Reason == "" {
@@ -1314,8 +1537,39 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 
 	refundReviewItems := s.resolveRefundDependencies(uid, events, eventRows, candidateSource.Postings, batch.BatchId, now)
 	reviewItems = append(reviewItems, refundReviewItems...)
-	evidenceReviewItems := s.resolveComponentEvidence(uid, events, eventRows, candidateSource.Postings, batch.BatchId, now)
+	var componentClaims []*models.ReconciliationComponentClaim
+	if err = s.UserDataDB(uid).NewSession(c).Where("uid=?", uid).Find(&componentClaims); err != nil {
+		return nil, err
+	}
+	evidenceReviewItems, newComponentClaims := s.resolveComponentEvidence(uid, events, eventRows, candidateSource.Postings, batch.BatchId, now, componentClaims)
 	reviewItems = append(reviewItems, evidenceReviewItems...)
+	if len(newComponentClaims) > 0 {
+		if err = s.UserDataDB(uid).DoTransaction(c, func(sess datastore.DatabaseSession) error {
+			for _, claim := range newComponentClaims {
+				if claim == nil {
+					continue
+				}
+				existing := &models.ReconciliationComponentClaim{}
+				has, getErr := sess.Where("uid=? AND claim_key=?", uid, claim.ClaimKey).Get(existing)
+				if getErr != nil {
+					return getErr
+				}
+				if has {
+					if (existing.EvidenceSourceKey != "" && claim.EvidenceSourceKey != "" && existing.EvidenceSourceKey != claim.EvidenceSourceKey) ||
+						(existing.EvidenceSourceKey == "" && existing.EvidenceEventId != claim.EvidenceEventId) {
+						return errs.ErrReconciliationConflict
+					}
+					continue
+				}
+				if _, insertErr := sess.Insert(claim); insertErr != nil {
+					return insertErr
+				}
+			}
+			return nil
+		}); err != nil {
+			return nil, err
+		}
+	}
 	applyRefundDisplayNames(events, eventRows, candidateSource.Postings)
 	eventById := make(map[string]*models.ReconciliationPreviewEvent, len(events))
 	for _, event := range events {
@@ -1331,6 +1585,7 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 			item.Name = event.Name
 			item.Description = event.Description
 		}
+		item.Rev = batch.Rev
 	}
 	counts = &models.ReconciliationPreviewCounts{Total: len(events)}
 	for _, event := range events {
@@ -1350,7 +1605,7 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 	}
 	previewFiles := make([]*models.ReconciliationPreviewFile, 0, len(files))
 	for _, file := range files {
-		previewFiles = append(previewFiles, buildPreviewFile(file))
+		previewFiles = append(previewFiles, buildPreviewFile(file, sourceKindAccountCandidates(file.Kind, accounts)))
 	}
 	coverage, err := s.buildPreviewCoverage(c, uid, batch.BatchId, selected, accounts)
 	if err != nil {
@@ -1459,7 +1714,7 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 				return err
 			}
 		}
-		_, err := sess.Cols("rev", "status", "account_ids", "updated_unix_time").Where("uid=? AND batch_id=?", uid, batch.BatchId).Update(batch)
+		_, err := sess.Cols("rev", "status", "account_ids", "period", "ledger_epoch", "require_account_confirmation", "updated_unix_time").Where("uid=? AND batch_id=?", uid, batch.BatchId).Update(batch)
 		return err
 	})
 	if err != nil {
@@ -1470,6 +1725,122 @@ func (s *ReconciliationService) AnalyzeBatch(c core.Context, uid int64, req *mod
 		JobId:    "job-" + batch.BatchId + "-" + strconv.Itoa(int(batch.Rev)),
 		BatchRev: batch.Rev,
 	}, nil
+}
+
+// ConfirmAccounts validates the user's per-file source account/range choices,
+// re-runs analysis with those choices forced, and returns the resulting entry
+// preview. Binding settings are only written after a successful re-analysis.
+func (s *ReconciliationService) ConfirmAccounts(c core.Context, uid int64, req *models.ReconciliationConfirmAccountsRequest) (*models.ReconciliationPreviewResponse, error) {
+	unlock := s.lockUser(uid)
+	defer unlock()
+	if err := s.ensureWritable(); err != nil {
+		return nil, err
+	}
+	if req == nil || len(req.Files) == 0 {
+		return nil, errs.ErrReconciliationEmptySelection
+	}
+	batch, err := s.getBatch(c, uid, req.BatchId)
+	if err != nil {
+		return nil, err
+	}
+	if batch.Status == "completed" {
+		return nil, errs.ErrReconciliationConflict
+	}
+	if req.PreviewRev != batch.Rev {
+		return nil, errs.ErrReconciliationPreviewStale
+	}
+	files, err := s.getFilesByBatch(c, uid, req.BatchId)
+	if err != nil {
+		return nil, err
+	}
+	fileById := make(map[string]*models.ReconciliationFile, len(files))
+	for _, file := range files {
+		if file != nil {
+			fileById[file.ClientFileId] = file
+		}
+	}
+	accounts, err := s.getAllAccounts(c, uid)
+	if err != nil {
+		return nil, err
+	}
+	accountById := make(map[int64]*models.Account, len(accounts))
+	for _, account := range accounts {
+		if account != nil {
+			accountById[account.AccountId] = account
+		}
+	}
+	forcedAccounts := make(map[string]int64, len(req.Files))
+	rangeOverrides := make(map[string]*models.ReconciliationFileRange, len(req.Files))
+	for _, item := range req.Files {
+		if item == nil {
+			return nil, errs.ErrIncompleteOrIncorrectSubmission
+		}
+		fileId := strings.TrimSpace(item.FileId)
+		file, exists := fileById[fileId]
+		if !exists {
+			return nil, errs.ErrReconciliationFileNotFound
+		}
+		if _, duplicate := forcedAccounts[fileId]; duplicate {
+			return nil, errs.ErrReconciliationConflict
+		}
+		if file.Status != "ok" {
+			return nil, errs.ErrReconciliationConflict
+		}
+		accountId, parseErr := parseAccountId(item.AccountId)
+		if parseErr != nil {
+			return nil, errs.ErrReconciliationAccountNotFound
+		}
+		account := accountById[accountId]
+		if account == nil || account.Hidden || !sourceKindAcceptsAccount(file.Kind, account) {
+			return nil, errs.ErrReconciliationAccountNotFound
+		}
+		start := strings.TrimSpace(item.Start)
+		end := strings.TrimSpace(item.End)
+		if !rc.ValidateFileRange(start, end) {
+			return nil, errs.ErrReconciliationDateRangeInvalid
+		}
+		forcedAccounts[fileId] = accountId
+		rangeOverrides[fileId] = &models.ReconciliationFileRange{FileId: fileId, Start: start, End: end}
+	}
+	for _, file := range files {
+		if file == nil || file.Status != "ok" {
+			continue
+		}
+		if _, exists := forcedAccounts[file.ClientFileId]; !exists {
+			return nil, errs.ErrReconciliationConflict
+		}
+	}
+	result, err := s.analyzeBatch(c, uid, &models.ReconciliationAnalyzeRequest{
+		BatchId:                    req.BatchId,
+		RequireAccountConfirmation: true,
+	}, analyzeBatchOptions{
+		fileAccounts:  forcedAccounts,
+		fileRanges:    rangeOverrides,
+		markConfirmed: true,
+	})
+	if err != nil {
+		return nil, err
+	}
+	kindAccounts := make(map[string]map[int64]bool)
+	for fileId, accountId := range forcedAccounts {
+		file := fileById[fileId]
+		if file == nil {
+			continue
+		}
+		if kindAccounts[file.Kind] == nil {
+			kindAccounts[file.Kind] = make(map[int64]bool)
+		}
+		kindAccounts[file.Kind][accountId] = true
+	}
+	for kind, accountIds := range kindAccounts {
+		if len(accountIds) != 1 {
+			continue
+		}
+		for accountId := range accountIds {
+			_ = s.saveSetting(c, uid, "binding:"+kind, strconv.FormatInt(accountId, 10))
+		}
+	}
+	return s.GetPreview(c, uid, result.BatchId, &result.BatchRev)
 }
 
 func formatOptionalId(id int64) string {
@@ -1507,6 +1878,10 @@ func (s *ReconciliationService) GetPreview(c core.Context, uid int64, batchId st
 }
 
 func commandPayloadHash(req *models.ReconciliationCommitRequest) string {
+	operation := req.Operation
+	if operation == "" {
+		operation = "commit"
+	}
 	eventIds := append([]string(nil), req.EventIds...)
 	sort.Strings(eventIds)
 	ranges := make([]*models.ReconciliationFileRange, 0, len(req.FileRanges))
@@ -1525,11 +1900,13 @@ func commandPayloadHash(req *models.ReconciliationCommitRequest) string {
 		return ranges[i].FileId < ranges[j].FileId
 	})
 	payload := struct {
-		BatchId    string                            `json:"batchId"`
-		PreviewRev int32                             `json:"previewRev"`
-		EventIds   []string                          `json:"eventIds"`
-		FileRanges []*models.ReconciliationFileRange `json:"fileRanges"`
-	}{req.BatchId, req.PreviewRev, eventIds, ranges}
+		Operation        string                            `json:"operation"`
+		RetryOfCommandId string                            `json:"retryOfCommandId"`
+		BatchId          string                            `json:"batchId"`
+		PreviewRev       int32                             `json:"previewRev"`
+		EventIds         []string                          `json:"eventIds"`
+		FileRanges       []*models.ReconciliationFileRange `json:"fileRanges"`
+	}{operation, req.RetryOfCommandId, req.BatchId, req.PreviewRev, eventIds, ranges}
 	data, _ := json.Marshal(payload)
 	sum := sha256.Sum256(data)
 	return hex.EncodeToString(sum[:])
@@ -1557,6 +1934,27 @@ func (s *ReconciliationService) getCommandById(c core.Context, uid int64, comman
 		return nil, nil
 	}
 	return record, nil
+}
+
+var reconciliationRequestSettingPrefixes = []string{"undo-request:", "reopen-request:", "opening-request:"}
+
+func (s *ReconciliationService) requestIdUsedByOtherOperation(c core.Context, uid int64, requestId string, currentPrefix string) (bool, error) {
+	if record, err := s.getCommandByRequestId(c, uid, requestId); err != nil {
+		return false, err
+	} else if record != nil {
+		return true, nil
+	}
+	for _, prefix := range reconciliationRequestSettingPrefixes {
+		if prefix == currentPrefix {
+			continue
+		}
+		if _, exists, err := s.getSetting(c, uid, prefix+requestId); err != nil {
+			return false, err
+		} else if exists {
+			return true, nil
+		}
+	}
+	return false, nil
 }
 
 func decodeCommandRecord(record *models.ReconciliationCommandRecord) (*models.ReconciliationCommand, error) {
@@ -1626,9 +2024,23 @@ func commandState(counts *models.ReconciliationCommandCounts) string {
 }
 
 func (s *ReconciliationService) updateCommand(c core.Context, uid int64, record *models.ReconciliationCommandRecord, command *models.ReconciliationCommand) error {
+	return s.updateCommandWithSession(s.UserDataDB(uid).NewSession(c), uid, record, command)
+}
+
+func (s *ReconciliationService) updateCommandWithSession(sess datastore.DatabaseSession, uid int64, record *models.ReconciliationCommandRecord, command *models.ReconciliationCommand) error {
+	return s.updateCommandStateWithSession(sess, uid, record, command, "")
+}
+
+func (s *ReconciliationService) updateRunningCommand(c core.Context, uid int64, record *models.ReconciliationCommandRecord, command *models.ReconciliationCommand) error {
+	return s.updateCommandStateWithSession(s.UserDataDB(uid).NewSession(c), uid, record, command, "running")
+}
+
+func (s *ReconciliationService) updateCommandStateWithSession(sess datastore.DatabaseSession, uid int64, record *models.ReconciliationCommandRecord, command *models.ReconciliationCommand, forceState string) error {
 	counts := commandCounts(command.Items)
 	command.Counts = counts
-	if command.State == "" || command.State == "running" {
+	if forceState != "" {
+		command.State = forceState
+	} else if command.State == "" || command.State == "running" {
 		command.State = commandState(counts)
 	}
 	countsJson, err := json.Marshal(counts)
@@ -1643,7 +2055,7 @@ func (s *ReconciliationService) updateCommand(c core.Context, uid int64, record 
 	record.Counts = string(countsJson)
 	record.Items = string(itemsJson)
 	record.UpdatedUnixTime = s.now()
-	_, err = s.UserDataDB(uid).NewSession(c).Cols("state", "counts", "items", "updated_unix_time").Where("uid=? AND command_id=?", uid, record.CommandId).Update(record)
+	_, err = sess.Cols("state", "counts", "items", "updated_unix_time").Where("uid=? AND command_id=?", uid, record.CommandId).Update(record)
 	return err
 }
 
@@ -1737,6 +2149,31 @@ func (s *ReconciliationService) processEvent(c core.Context, uid int64, batchId 
 	var resultTransactionIds []string
 	reused := false
 	err := db.DoTransaction(c, func(sess datastore.DatabaseSession) error {
+		if lockErr := lockReconciliationLedgerRowInSession(sess, uid, s.now()); lockErr != nil {
+			return lockErr
+		}
+		batch := &models.ReconciliationBatch{}
+		hasBatch, batchErr := sess.Where("uid=? AND batch_id=?", uid, batchId).Get(batch)
+		if batchErr != nil {
+			return batchErr
+		}
+		if !hasBatch {
+			return errs.ErrReconciliationBatchNotFound
+		}
+		currentEpoch, epochErr := ledgerEpochFromSession(sess, uid)
+		if epochErr != nil {
+			return epochErr
+		}
+		if normalizeLedgerEpoch(batch.LedgerEpoch) != currentEpoch {
+			authorization := &models.ReconciliationSetting{}
+			hasAuthorization, authorizationErr := sess.Where("uid=? AND setting_key=?", uid, "reopen-epoch:"+event.EventId).Get(authorization)
+			if authorizationErr != nil {
+				return authorizationErr
+			}
+			if !hasAuthorization || authorization.SettingValue != currentEpoch {
+				return errs.ErrReconciliationPreviewStale
+			}
+		}
 		existing := &models.ReconciliationPostedEvent{}
 		has, err := sess.Where("uid=? AND (source_key=? OR event_id=?)", uid, sourceKey, event.EventId).Get(existing)
 		if err != nil {
@@ -1746,7 +2183,33 @@ func (s *ReconciliationService) processEvent(c core.Context, uid int64, batchId 
 		if has {
 			switch postingStatus(existing) {
 			case "posted":
+				if existing.Amount != event.Amount || (existing.RefundOfEventId != "") != event.IsRefund {
+					// Same stable identity with a changed amount or action is a
+					// contradiction, not an idempotent replay.
+					return errs.ErrReconciliationConflict
+				}
 				ids := parseTransactionIds(existing.TransactionIds)
+				for _, id := range ids {
+					var transactionCount int64
+					transactionCount, err = sess.Where("uid=? AND deleted=? AND transaction_id=?", uid, false, id).Count(&models.Transaction{})
+					if err != nil {
+						return err
+					}
+					if transactionCount == 0 {
+						// A native delete/clear removed the mapped transaction.
+						// Never report success while silently reusing a dead id.
+						return errs.ErrReconciliationConflict
+					}
+				}
+				if err = validateClaimEvidenceAgainstPosting(existing, event.ClaimEvidence); err != nil {
+					return err
+				}
+				if err = s.insertEventClaimEvidenceForPostingInSession(sess, uid, batchId, event, existing.EventId, s.now()); err != nil {
+					return err
+				}
+				if err = consumeReopenEpochAuthorization(sess, uid, event.EventId); err != nil {
+					return err
+				}
 				resultTransactionIds = int64SliceToStrings(ids)
 				reused = true
 				return nil
@@ -1755,6 +2218,9 @@ func (s *ReconciliationService) processEvent(c core.Context, uid int64, batchId 
 			default:
 				return errs.ErrReconciliationConflict
 			}
+		}
+		if err = s.revalidateEventBeforePosting(c, uid, sess, event); err != nil {
+			return err
 		}
 		now := s.now()
 		eventDataBytes, _ := json.Marshal(event)
@@ -1792,6 +2258,12 @@ func (s *ReconciliationService) processEvent(c core.Context, uid int64, batchId 
 			} else if _, err = sess.Insert(posting); err != nil {
 				return err
 			}
+			if err = s.insertEventClaimEvidenceForPostingInSession(sess, uid, batchId, event, posting.EventId, now); err != nil {
+				return err
+			}
+			if err = consumeReopenEpochAuthorization(sess, uid, event.EventId); err != nil {
+				return err
+			}
 			resultTransactionIds = int64SliceToStrings(matchedIds)
 			return nil
 		}
@@ -1805,6 +2277,141 @@ func (s *ReconciliationService) processEvent(c core.Context, uid int64, batchId 
 				Description:  event.Name,
 			}}
 		}
+		if strings.TrimSpace(event.TransferAccountId) != "" {
+			transferAccountId, parseErr := parseAccountId(event.TransferAccountId)
+			if parseErr != nil {
+				return parseErr
+			}
+			primaryAccountId, parseErr := parseAccountId(event.AccountId)
+			if parseErr != nil {
+				return parseErr
+			}
+			sourceAccountId, destinationAccountId := primaryAccountId, transferAccountId
+			if event.TransferDirection == "in" {
+				sourceAccountId, destinationAccountId = transferAccountId, primaryAccountId
+			}
+			if sourceAccountId == destinationAccountId {
+				return errs.ErrReconciliationConflict
+			}
+			sourceAccount := &models.Account{}
+			hasSource, sourceErr := sess.Where("uid=? AND deleted=? AND account_id=?", uid, false, sourceAccountId).Get(sourceAccount)
+			if sourceErr != nil {
+				return sourceErr
+			}
+			destinationAccount := &models.Account{}
+			hasDestination, destinationErr := sess.Where("uid=? AND deleted=? AND account_id=?", uid, false, destinationAccountId).Get(destinationAccount)
+			if destinationErr != nil {
+				return destinationErr
+			}
+			if !hasSource || !hasDestination || sourceAccount.Hidden || destinationAccount.Hidden ||
+				sourceAccount.Type != models.ACCOUNT_TYPE_SINGLE_ACCOUNT || destinationAccount.Type != models.ACCOUNT_TYPE_SINGLE_ACCOUNT {
+				return errs.ErrReconciliationConflict
+			}
+			transferAmount := absMinor(event.Amount)
+			if transferAmount == 0 || transferAmount > models.MaximumTransactionAmount {
+				return errs.ErrReconciliationAmountInvalid
+			}
+			categoryId, categoryErr := s.ensurePendingCategory(c, sess, uid, models.CATEGORY_TYPE_TRANSFER, event.Name+" "+event.Description)
+			if categoryErr != nil {
+				return categoryErr
+			}
+			transactionUuids := s.GenerateUuids(uuid.UUID_TYPE_TRANSACTION, 2)
+			if len(transactionUuids) < 2 {
+				return errs.ErrSystemIsBusy
+			}
+			transactionTime := event.Time
+			if transactionTime <= 0 {
+				transactionTime = rc.DateAtNoonUnix(time.Now().In(time.FixedZone("CST", 8*3600)).Format("2006-01-02"))
+			}
+			commentSource := event.Name
+			if strings.TrimSpace(commentSource) == "" {
+				commentSource = event.Description
+			}
+			transaction := &models.Transaction{
+				TransactionId:        transactionUuids[0],
+				RelatedId:            transactionUuids[1],
+				Uid:                  uid,
+				Deleted:              false,
+				Type:                 models.TRANSACTION_DB_TYPE_TRANSFER_OUT,
+				CategoryId:           categoryId,
+				AccountId:            sourceAccountId,
+				RelatedAccountId:     destinationAccountId,
+				TransactionTime:      utils.GetMinTransactionTimeFromUnixTime(transactionTime),
+				TimezoneUtcOffset:    reconciliationTimezoneOffset,
+				Amount:               transferAmount,
+				RelatedAccountAmount: transferAmount,
+				HideAmount:           false,
+				Comment:              truncateRunes(commentSource, 255),
+				CreatedUnixTime:      now,
+				UpdatedUnixTime:      now,
+			}
+			if createErr := Transactions.doCreateTransaction(c, db, sess, transaction, nil, nil, nil, nil); createErr != nil {
+				return createErr
+			}
+			transactionIds := []int64{transaction.TransactionId, transaction.RelatedId}
+			idsJson, _ := json.Marshal(int64SliceToStrings(transactionIds))
+			posting := existing
+			if !reactivating {
+				posting = &models.ReconciliationPostedEvent{}
+			}
+			s.populatePosting(posting, uid, batchId, sourceKey, event, string(idsJson), eventData, now)
+			if reactivating {
+				if _, err = sess.Cols("event_id", "source_key", "batch_id", "group", "source_kind", "external_id", "related_external_id", "refund_of_event_id", "name", "description", "amount", "account_id", "category_id", "transaction_time", "transaction_ids", "status", "event_data", "undone_unix_time", "created_unix_time", "updated_unix_time").Where("uid=? AND posted_id=?", uid, posting.PostedId).Update(posting); err != nil {
+					return err
+				}
+			} else if _, err = sess.Insert(posting); err != nil {
+				return err
+			}
+			if err = s.insertEventClaimEvidenceForPostingInSession(sess, uid, batchId, event, posting.EventId, now); err != nil {
+				return err
+			}
+			if err = consumeReopenEpochAuthorization(sess, uid, event.EventId); err != nil {
+				return err
+			}
+			resultTransactionIds = int64SliceToStrings(transactionIds)
+			return nil
+		}
+		if event.IsRefund && event.DependsOn != "" {
+			dependency := &models.ReconciliationPostedEvent{}
+			hasDependency, dependencyErr := sess.Where("uid=? AND event_id=?", uid, event.DependsOn).Get(dependency)
+			if dependencyErr != nil {
+				return dependencyErr
+			}
+			if !hasDependency {
+				return errs.ErrReconciliationConflict
+			}
+			refundCategoryIds := make([]int64, 0)
+			for _, txId := range parseTransactionIds(dependency.TransactionIds) {
+				originalTransaction := &models.Transaction{}
+				hasOriginal, originalErr := sess.Where("uid=? AND deleted=? AND transaction_id=?", uid, false, txId).Get(originalTransaction)
+				if originalErr != nil {
+					return originalErr
+				}
+				if !hasOriginal || originalTransaction.Type != models.TRANSACTION_DB_TYPE_EXPENSE {
+					return errs.ErrReconciliationConflict
+				}
+				found := false
+				for _, existingCategoryId := range refundCategoryIds {
+					if existingCategoryId == originalTransaction.CategoryId {
+						found = true
+						break
+					}
+				}
+				if !found {
+					refundCategoryIds = append(refundCategoryIds, originalTransaction.CategoryId)
+				}
+			}
+			if len(refundCategoryIds) != 1 {
+				return errs.ErrReconciliationConflict
+			}
+			currentCategoryId := strconv.FormatInt(refundCategoryIds[0], 10)
+			event.CategoryId = currentCategoryId
+			for _, component := range components {
+				if component != nil {
+					component.CategoryId = currentCategoryId
+				}
+			}
+		}
 		transactionIds := make([]int64, 0, len(components))
 		for _, component := range components {
 			if component == nil || component.SourceAmount == 0 {
@@ -1817,19 +2424,37 @@ func (s *ReconciliationService) processEvent(c core.Context, uid int64, batchId 
 			amount := component.SourceAmount
 			transactionType := models.TRANSACTION_DB_TYPE_EXPENSE
 			categoryType := models.CATEGORY_TYPE_EXPENSE
-			if amount > 0 {
-				transactionType = models.TRANSACTION_DB_TYPE_INCOME
-				categoryType = models.CATEGORY_TYPE_INCOME
+			if event.IsRefund {
+				// A refund is a negative expense on the receiving account: it
+				// increases the account balance and reduces the original
+				// expense category instead of creating independent income.
+				amount = -absMinor(amount)
+				transactionType = models.TRANSACTION_DB_TYPE_EXPENSE
+				categoryType = models.CATEGORY_TYPE_EXPENSE
 			} else {
-				amount = -amount
+				if amount > 0 {
+					transactionType = models.TRANSACTION_DB_TYPE_INCOME
+					categoryType = models.CATEGORY_TYPE_INCOME
+				} else {
+					amount = -amount
+				}
 			}
-			if amount > models.MaximumTransactionAmount {
+			if absMinor(amount) > models.MaximumTransactionAmount || absMinor(amount) == 0 {
 				return errs.ErrReconciliationAmountInvalid
 			}
 			categoryId, categoryErr := s.ensurePendingCategory(c, sess, uid, categoryType, component.Description+" "+event.Description)
 			if component.CategoryId != "" {
 				if id, parseErr := strconv.ParseInt(component.CategoryId, 10, 64); parseErr == nil && id > 0 {
-					categoryId = id
+					category := &models.TransactionCategory{}
+					hasCategory, categoryLookupErr := sess.Where("uid=? AND deleted=? AND category_id=?", uid, false, id).Get(category)
+					if categoryLookupErr != nil {
+						return categoryLookupErr
+					}
+					// Never trust a category id from a stored or legacy preview
+					// without re-checking ownership, visibility and type.
+					if hasCategory && !category.Hidden && category.ParentCategoryId != 0 && category.Type == categoryType {
+						categoryId = id
+					}
 				}
 			}
 			if categoryErr != nil {
@@ -1884,6 +2509,12 @@ func (s *ReconciliationService) processEvent(c core.Context, uid int64, batchId 
 				return err
 			}
 		} else if _, err = sess.Insert(posting); err != nil {
+			return err
+		}
+		if err = s.insertEventClaimEvidenceForPostingInSession(sess, uid, batchId, event, posting.EventId, now); err != nil {
+			return err
+		}
+		if err = consumeReopenEpochAuthorization(sess, uid, event.EventId); err != nil {
 			return err
 		}
 		resultTransactionIds = int64SliceToStrings(transactionIds)
@@ -1974,6 +2605,18 @@ func (s *ReconciliationService) CommitBatch(c core.Context, uid int64, req *mode
 		}
 		return decodeCommandRecord(existingRecord)
 	}
+	if used, err := s.requestIdUsedByOtherOperation(c, uid, req.RequestId, ""); err != nil {
+		return nil, err
+	} else if used {
+		return nil, errs.ErrReconciliationRequestConflict
+	}
+	currentEpoch, epochErr := s.currentLedgerEpoch(c, uid)
+	if epochErr != nil {
+		return nil, epochErr
+	}
+	if normalizeLedgerEpoch(batch.LedgerEpoch) != currentEpoch {
+		return nil, errs.ErrReconciliationPreviewStale
+	}
 	if req.PreviewRev != batch.Rev {
 		return nil, errs.ErrReconciliationPreviewStale
 	}
@@ -1983,6 +2626,20 @@ func (s *ReconciliationService) CommitBatch(c core.Context, uid int64, req *mode
 			return nil, errs.ErrReconciliationPreviewStale
 		}
 		return nil, err
+	}
+	if batch.RequireAccountConfirmation {
+		files, fileListErr := s.getFilesByBatch(c, uid, req.BatchId)
+		if fileListErr != nil {
+			return nil, fileListErr
+		}
+		for _, file := range files {
+			if file == nil || file.Status != "ok" || file.Duplicate {
+				continue
+			}
+			if !file.AccountConfirmed || file.AccountId <= 0 {
+				return nil, errs.ErrReconciliationConflict
+			}
+		}
 	}
 	// Validate and persist operator-confirmed ranges before starting the command.
 	db := s.UserDataDB(uid)
@@ -2143,7 +2800,7 @@ func (s *ReconciliationService) CommitBatch(c core.Context, uid int64, req *mode
 				}
 			}
 			item.State = "running"
-			_ = s.updateCommand(c, uid, record, command)
+			_ = s.updateRunningCommand(c, uid, record, command)
 			transactionIds, reused, processErr := s.processEvent(c, uid, req.BatchId, event)
 			if processErr != nil {
 				item.State = "failed"
@@ -2156,7 +2813,7 @@ func (s *ReconciliationService) CommitBatch(c core.Context, uid int64, req *mode
 				item.TransactionIds = transactionIds
 				item.Reason = ""
 			}
-			_ = s.updateCommand(c, uid, record, command)
+			_ = s.updateRunningCommand(c, uid, record, command)
 			progressed = true
 		}
 		if len(next) == 0 {
@@ -2173,16 +2830,53 @@ func (s *ReconciliationService) CommitBatch(c core.Context, uid int64, req *mode
 		}
 		remaining = next
 	}
-	_, _ = db.NewSession(c).Cols("status", "updated_unix_time").Where("uid=? AND batch_id=?", uid, req.BatchId).Update(&models.ReconciliationBatch{Status: "completed", UpdatedUnixTime: s.now()})
-	// Mark analysed files of this batch as committed date evidence.
-	for _, file := range preview.Files {
-		if file == nil || file.Status != "ok" || file.Duplicate {
-			continue
+	now = s.now()
+	finalizeErr := db.DoTransaction(c, func(sess datastore.DatabaseSession) error {
+		if lockErr := lockReconciliationLedgerRowInSession(sess, uid, now); lockErr != nil {
+			return lockErr
 		}
-		_, _ = db.NewSession(c).Cols("committed", "updated_unix_time").Where("uid=? AND batch_id=? AND client_file_id=?", uid, req.BatchId, file.FileId).Update(&models.ReconciliationFile{Committed: true, UpdatedUnixTime: s.now()})
-	}
-	if err = s.updateCommand(c, uid, record, command); err != nil {
-		return nil, err
+		finalEpoch, epochErr := ledgerEpochFromSession(sess, uid)
+		if epochErr != nil {
+			return epochErr
+		}
+		if normalizeLedgerEpoch(batch.LedgerEpoch) != finalEpoch {
+			return errs.ErrReconciliationPreviewStale
+		}
+		if claimErr := s.recordComponentClaimLinksInSession(sess, uid, req.BatchId, preview.Events, now); claimErr != nil {
+			return claimErr
+		}
+		if deferErr := s.deferUnfinishedEventsInSession(sess, uid, req.BatchId, req.PreviewRev, preview.Events, command.Items, now); deferErr != nil {
+			return deferErr
+		}
+		if _, batchErr := sess.Cols("status", "updated_unix_time").Where("uid=? AND batch_id=?", uid, req.BatchId).Update(&models.ReconciliationBatch{Status: "completed", UpdatedUnixTime: now}); batchErr != nil {
+			return batchErr
+		}
+		// Mark analysed files of this batch as committed date evidence.
+		for _, file := range preview.Files {
+			if file == nil || file.Status != "ok" || file.Duplicate {
+				continue
+			}
+			if _, fileErr := sess.Cols("committed", "updated_unix_time").Where("uid=? AND batch_id=? AND client_file_id=?", uid, req.BatchId, file.FileId).Update(&models.ReconciliationFile{Committed: true, UpdatedUnixTime: now}); fileErr != nil {
+				return fileErr
+			}
+		}
+		return s.updateCommandWithSession(sess, uid, record, command)
+	})
+	if finalizeErr != nil {
+		if errors.Is(finalizeErr, errs.ErrReconciliationPreviewStale) {
+			command.State = "stale"
+			if updateErr := s.updateCommand(c, uid, record, command); updateErr != nil {
+				return nil, updateErr
+			}
+			return nil, finalizeErr
+		}
+		// The command was still running (never published as completed). Drop the
+		// command record so the same requestId can re-enter and finish
+		// idempotently by reusing already posted events.
+		if _, deleteErr := s.UserDataDB(uid).NewSession(c).Where("uid=? AND command_id=?", uid, command.CommandId).Delete(&models.ReconciliationCommandRecord{}); deleteErr != nil {
+			return nil, deleteErr
+		}
+		return nil, finalizeErr
 	}
 	// Return the decoded command so callers observe the same shape as progress queries.
 	stored, err := s.getCommandById(c, uid, command.CommandId)
@@ -2193,6 +2887,97 @@ func (s *ReconciliationService) CommitBatch(c core.Context, uid int64, req *mode
 		return decodeCommandRecord(stored)
 	}
 	return command, nil
+}
+
+// deferUnfinishedEvents keeps selectable events that were not posted by this
+// command recoverable. A partial selection must not silently drop the
+// remaining rows: they become pending review items tied to the same preview.
+func (s *ReconciliationService) deferUnfinishedEventsInSession(sess datastore.DatabaseSession, uid int64, batchId string, previewRev int32, events []*models.ReconciliationPreviewEvent, commandItems []*models.ReconciliationCommandItem, now int64) error {
+	completed := make(map[string]bool)
+	itemStates := make(map[string]string)
+	for _, item := range commandItems {
+		if item == nil {
+			continue
+		}
+		itemStates[item.EventId] = item.State
+		if item.State == "succeeded" {
+			completed[item.EventId] = true
+		}
+	}
+	var postings []*models.ReconciliationPostedEvent
+	if err := sess.Where("uid=?", uid).Find(&postings); err != nil {
+		return err
+	}
+	activeEvents := make(map[string]bool)
+	for _, posting := range postings {
+		if posting != nil && isActivePosting(posting) {
+			activeEvents[posting.EventId] = true
+		}
+	}
+	{
+		for _, event := range events {
+			if event == nil || !event.Selectable || (event.Group != rc.GroupNew && event.Group != rc.GroupMerge) {
+				continue
+			}
+			existing := &models.ReconciliationReviewItem{}
+			has, err := sess.Where("uid=? AND event_id=?", uid, event.EventId).Get(existing)
+			if err != nil {
+				return err
+			}
+			if completed[event.EventId] || activeEvents[event.EventId] {
+				if has && existing.Kind == "deferred" && existing.Pending {
+					existing.Pending = false
+					existing.Decision = "completed"
+					existing.UpdatedUnixTime = now
+					if _, err = sess.Cols("pending", "decision", "updated_unix_time").Where("uid=? AND item_row_id=?", uid, existing.ItemRowId).Update(existing); err != nil {
+						return err
+					}
+				}
+				continue
+			}
+			reason := "本次未选择，保留待处理"
+			if state, exists := itemStates[event.EventId]; exists && state != "" && state != "succeeded" {
+				reason = "本次提交未完成（" + state + "），待重试"
+			}
+			if has {
+				existing.BatchId = batchId
+				existing.Rev = previewRev
+				existing.Kind = "deferred"
+				existing.Reason = reason
+				existing.Pending = true
+				existing.Decision = ""
+				existing.UpdatedUnixTime = now
+				if _, err = sess.Cols("batch_id", "rev", "kind", "reason", "pending", "decision", "updated_unix_time").Where("uid=? AND item_row_id=?", uid, existing.ItemRowId).Update(existing); err != nil {
+					return err
+				}
+				continue
+			}
+			item := &models.ReconciliationReviewItem{
+				ItemRowId:       s.generateId("review"),
+				Uid:             uid,
+				EventId:         event.EventId,
+				BatchId:         batchId,
+				Rev:             previewRev,
+				EventIndex:      event.Index,
+				Kind:            "deferred",
+				Name:            event.Name,
+				Description:     event.Description,
+				Reason:          reason,
+				SourceKind:      event.Source,
+				AccountId:       parseAccountIdNoError(event.AccountId),
+				Amount:          event.Amount,
+				BookDay:         timeToCSTDate(event.Time),
+				BillAmount:      event.Amount,
+				Pending:         true,
+				CreatedUnixTime: now,
+				UpdatedUnixTime: now,
+			}
+			if _, err = sess.Insert(item); err != nil {
+				return err
+			}
+		}
+		return nil
+	}
 }
 
 // GetProgress returns a stored command by exactly one of requestId or commandId.
@@ -2241,10 +3026,30 @@ func (s *ReconciliationService) RetryBatch(c core.Context, uid int64, req *model
 	if len(eventIds) == 0 {
 		return nil, errs.ErrReconciliationEmptySelection
 	}
+	oldItems := make([]*models.ReconciliationCommandItem, 0)
+	if oldRecord.Items != "" {
+		if err = json.Unmarshal([]byte(oldRecord.Items), &oldItems); err != nil {
+			return nil, errs.ErrReconciliationConflict
+		}
+	}
+	oldStates := make(map[string]string)
+	for _, item := range oldItems {
+		if item != nil {
+			oldStates[item.EventId] = item.State
+		}
+	}
+	for _, eventId := range eventIds {
+		state, exists := oldStates[strings.TrimSpace(eventId)]
+		if !exists || (state != "failed" && state != "waiting" && state != "stopped") {
+			return nil, errs.ErrReconciliationConflict
+		}
+	}
 	return s.CommitBatch(c, uid, &models.ReconciliationCommitRequest{
-		RequestId:  req.RequestId,
-		BatchId:    oldRecord.BatchId,
-		PreviewRev: batch.Rev,
-		EventIds:   eventIds,
+		RequestId:        req.RequestId,
+		BatchId:          oldRecord.BatchId,
+		PreviewRev:       batch.Rev,
+		EventIds:         eventIds,
+		Operation:        "retry",
+		RetryOfCommandId: oldRecord.CommandId,
 	})
 }
