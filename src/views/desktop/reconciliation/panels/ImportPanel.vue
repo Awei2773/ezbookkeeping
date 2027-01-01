@@ -3,23 +3,10 @@
         <div class="recon-title">
             <div>
                 <h1>{{ tt('Multi-source Import') }}</h1>
-                <div class="recon-muted">{{ tt('Select Accounts And Files') }}</div>
+                <div class="recon-muted">{{ tt('Select Files') }}</div>
             </div>
             <v-spacer />
-            <v-btn variant="text" @click="store.go('coverage')">{{ tt('View Coverage') }}</v-btn>
         </div>
-
-        <v-card variant="outlined" class="mb-3">
-            <v-card-title>{{ tt('Import Scope') }}</v-card-title>
-            <v-card-text>
-                <v-select v-model="store.importAccountIds" :items="accountOptions" multiple density="compact"
-                          hide-details variant="outlined" style="min-width: 260px; max-width: 480px;"
-                          :label="tt('Accounts')" />
-                <div class="text-caption text-medium-emphasis mt-2">
-                    {{ tt('Import Period Is Confirmed In Preview') }}
-                </div>
-            </v-card-text>
-        </v-card>
 
         <v-card variant="outlined" class="mb-3">
             <v-card-title>{{ tt('Files') }} · {{ store.importFiles.length }}</v-card-title>
@@ -80,9 +67,6 @@
         <v-progress-linear v-if="store.importLoading" indeterminate class="mb-3" />
 
         <div class="recon-tools">
-            <v-btn variant="outlined" :disabled="store.importLoading" @click="store.go('transactions')">
-                {{ tt('Back To Transactions') }}
-            </v-btn>
             <v-btn color="primary" variant="flat" :disabled="store.importFiles.length === 0" :loading="store.importLoading"
                     @click="analyze">
                 {{ tt('Parse Files') }}
@@ -112,8 +96,6 @@ const KIND_LABELS: Record<ReconciliationSourceKind, string> = {
 };
 const kindOptions = (Object.keys(KIND_LABELS) as ReconciliationSourceKind[])
     .map((kind) => ({ title: KIND_LABELS[kind], value: kind }));
-
-const accountOptions = computed(() => (meta.value?.accounts ?? []).map((a) => ({ title: a.name, value: a.id })));
 
 function pickFiles(): void {
     if (store.importLoading) {

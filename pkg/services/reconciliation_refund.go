@@ -61,10 +61,28 @@ func refundReviewItemFor(s *ReconciliationService, event *models.ReconciliationP
 }
 
 type refundOriginalCandidate struct {
-	eventId  string
-	amount   int64
-	ready    bool
-	refunded bool
+	eventId    string
+	amount     int64
+	ready      bool
+	refunded   bool
+	categoryId string
+	category   string
+}
+
+func refundOrderKey(source string, externalId string) string {
+	return strings.TrimSpace(source) + "|" + strings.TrimSpace(externalId)
+}
+
+func refundSourceCompatible(refundSource string, originalSource string) bool {
+	if refundSource == originalSource {
+		return true
+	}
+	// A bank/card refund may refer to a platform purchase that was funded by
+	// that account, but platform refunds must not attach to another platform's
+	// original order. Account sharing is still required by the caller.
+	refundIsBank := refundSource == rc.SourceKindSavings || refundSource == rc.SourceKindCard
+	originalIsPlatform := originalSource == rc.SourceKindWechat || originalSource == rc.SourceKindAlipay
+	return refundIsBank && originalIsPlatform
 }
 
 func (s *ReconciliationService) resolveRefundDependencies(uid int64, events []*models.ReconciliationPreviewEvent, eventRows []*rowsWithFile, postings []*models.ReconciliationPostedEvent, batchId string, now int64) []*models.ReconciliationReviewItem {
@@ -78,7 +96,7 @@ func (s *ReconciliationService) resolveRefundDependencies(uid int64, events []*m
 		}
 		row := eventRows[index].Row
 		if !row.IsRefund && row.ExternalId != "" && event.Group != rc.GroupIgnore && event.Group != rc.GroupQuestion {
-			externalToIndex[row.ExternalId] = index
+			externalToIndex[refundOrderKey(event.Source, row.ExternalId)] = index
 		}
 	}
 	for _, posting := range postings {
@@ -86,7 +104,7 @@ func (s *ReconciliationService) resolveRefundDependencies(uid int64, events []*m
 			continue
 		}
 		if posting.ExternalId != "" {
-			postedByExternal[posting.ExternalId] = posting
+			postedByExternal[refundOrderKey(posting.SourceKind, posting.ExternalId)] = posting
 		}
 		postedByEvent[posting.EventId] = posting
 		if posting.RefundOfEventId != "" {
@@ -122,18 +140,25 @@ func (s *ReconciliationService) resolveRefundDependencies(uid int64, events []*m
 		ambiguousReason := ""
 		needsOriginalName := strings.TrimSpace(row.Name) == ""
 		if event.RelatedExternalId != "" {
-			if originalIndex, exists := externalToIndex[event.RelatedExternalId]; exists {
+			orderKey := refundOrderKey(event.Source, event.RelatedExternalId)
+			if originalIndex, exists := externalToIndex[orderKey]; exists {
 				originalEvent := events[originalIndex]
 				originalRow := eventRows[originalIndex].Row
 				if originalRow.IsRefund {
 					ambiguousReason = "退款关联的交易本身是退款，需人工确认"
 				} else if originalEvent.Group != rc.GroupNew && originalEvent.Group != rc.GroupMerge || !originalEvent.Selectable {
 					ambiguousReason = "原交易未就绪或不可提交"
+				} else if originalEvent.Time > event.Time {
+					ambiguousReason = "退款时间早于关联的原交易，需人工确认"
 				} else {
-					candidate = &refundOriginalCandidate{eventId: originalEvent.EventId, amount: originalEvent.Amount, ready: true}
+					candidate = &refundOriginalCandidate{eventId: originalEvent.EventId, amount: originalEvent.Amount, ready: true, categoryId: originalEvent.CategoryId, category: originalEvent.Category}
 				}
-			} else if posting, exists := postedByExternal[event.RelatedExternalId]; exists {
-				candidate = &refundOriginalCandidate{eventId: posting.EventId, amount: posting.Amount, ready: true}
+			} else if posting, exists := postedByExternal[orderKey]; exists {
+				if posting.TransactionTime > event.Time {
+					ambiguousReason = "退款时间早于关联的原交易，需人工确认"
+				} else {
+					candidate = &refundOriginalCandidate{eventId: posting.EventId, amount: posting.Amount, ready: true, categoryId: formatOptionalId(posting.CategoryId)}
+				}
 			} else {
 				ambiguousReason = "退款关联的原交易不存在"
 			}
@@ -147,6 +172,9 @@ func (s *ReconciliationService) resolveRefundDependencies(uid int64, events []*m
 					continue
 				}
 				if !eventSharesAccount(otherEvent, event) {
+					continue
+				}
+				if !refundSourceCompatible(event.Source, otherEvent.Source) {
 					continue
 				}
 				if otherEvent.Time > event.Time {
@@ -172,62 +200,63 @@ func (s *ReconciliationService) resolveRefundDependencies(uid int64, events []*m
 						continue
 					}
 				}
-				batchCandidates = append(batchCandidates, &refundOriginalCandidate{eventId: otherEvent.EventId, amount: otherEvent.Amount, ready: true, refunded: refundedStatus})
+				batchCandidates = append(batchCandidates, &refundOriginalCandidate{eventId: otherEvent.EventId, amount: otherEvent.Amount, ready: true, refunded: refundedStatus, categoryId: otherEvent.CategoryId, category: otherEvent.Category})
 			}
-			if needsOriginalName && len(batchCandidates) > 1 {
+			postedCandidates := make([]*refundOriginalCandidate, 0)
+			for _, posting := range postings {
+				if posting == nil || !isActivePosting(posting) || posting.Amount >= 0 || posting.RefundOfEventId != "" {
+					continue
+				}
+				if posting.AccountId <= 0 || !eventAccountSet(event)[posting.AccountId] {
+					continue
+				}
+				if !refundSourceCompatible(event.Source, posting.SourceKind) {
+					continue
+				}
+				if posting.TransactionTime > event.Time {
+					continue
+				}
+				if needsOriginalName {
+					if posting.SourceKind != event.Source || strings.TrimSpace(posting.Name) == "" {
+						continue
+					}
+					if absMinor(posting.Amount) != absMinor(event.Amount) {
+						continue
+					}
+					if event.Time-posting.TransactionTime > 45*24*60*60 {
+						continue
+					}
+				} else {
+					if absMinor(posting.Amount) < absMinor(event.Amount) {
+						continue
+					}
+					if !rc.MerchantsSimilar(postingDisplayText(posting), eventDisplayText(event)) {
+						continue
+					}
+				}
+				postedCandidates = append(postedCandidates, &refundOriginalCandidate{eventId: posting.EventId, amount: posting.Amount, ready: true, categoryId: formatOptionalId(posting.CategoryId)})
+			}
+			// Current-batch and already-posted originals are a single candidate
+			// set. A unique current-batch row must not hide an equally valid
+			// historical original.
+			allCandidates := append(batchCandidates, postedCandidates...)
+			if needsOriginalName && len(allCandidates) > 1 {
 				returned := make([]*refundOriginalCandidate, 0)
-				for _, candidateItem := range batchCandidates {
+				for _, candidateItem := range allCandidates {
 					if candidateItem.refunded {
 						returned = append(returned, candidateItem)
 					}
 				}
 				if len(returned) == 1 {
-					batchCandidates = returned
+					allCandidates = returned
 				}
 			}
-			if len(batchCandidates) == 1 {
-				candidate = batchCandidates[0]
-			} else if len(batchCandidates) > 1 {
+			if len(allCandidates) == 1 {
+				candidate = allCandidates[0]
+			} else if len(allCandidates) > 1 {
 				ambiguousReason = "退款存在多个候选原交易，需人工裁决"
 			} else {
-				postedCandidates := make([]*refundOriginalCandidate, 0)
-				for _, posting := range postings {
-					if posting == nil || !isActivePosting(posting) || posting.Amount >= 0 || posting.RefundOfEventId != "" {
-						continue
-					}
-					if posting.AccountId <= 0 || !eventAccountSet(event)[posting.AccountId] {
-						continue
-					}
-					if posting.TransactionTime > event.Time {
-						continue
-					}
-					if needsOriginalName {
-						if posting.SourceKind != event.Source || strings.TrimSpace(posting.Name) == "" {
-							continue
-						}
-						if absMinor(posting.Amount) != absMinor(event.Amount) {
-							continue
-						}
-						if event.Time-posting.TransactionTime > 45*24*60*60 {
-							continue
-						}
-					} else {
-						if absMinor(posting.Amount) < absMinor(event.Amount) {
-							continue
-						}
-						if !rc.MerchantsSimilar(postingDisplayText(posting), eventDisplayText(event)) {
-							continue
-						}
-					}
-					postedCandidates = append(postedCandidates, &refundOriginalCandidate{eventId: posting.EventId, amount: posting.Amount, ready: true})
-				}
-				if len(postedCandidates) == 1 {
-					candidate = postedCandidates[0]
-				} else if len(postedCandidates) > 1 {
-					ambiguousReason = "退款存在多个候选原交易，需人工裁决"
-				} else {
-					ambiguousReason = "退款未找到原交易，需人工确认"
-				}
+				ambiguousReason = "退款未找到原交易，需人工确认"
 			}
 		}
 		if ambiguousReason != "" || candidate == nil {
@@ -252,6 +281,17 @@ func (s *ReconciliationService) resolveRefundDependencies(uid int64, events []*m
 		batchUsedRefunds[candidate.eventId] += refundAmount
 		event.DependsOn = candidate.eventId
 		event.DependencyReady = candidate.ready
+		if candidate.categoryId != "" {
+			event.CategoryId = candidate.categoryId
+			if candidate.category != "" {
+				event.Category = candidate.category
+			}
+			for _, component := range event.Components {
+				if component != nil {
+					component.CategoryId = candidate.categoryId
+				}
+			}
+		}
 		if _, exists := postedByEvent[candidate.eventId]; exists {
 			event.DependencyReady = true
 		}

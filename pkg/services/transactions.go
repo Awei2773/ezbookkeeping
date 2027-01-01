@@ -566,6 +566,8 @@ func (s *TransactionService) CreateTransaction(c core.Context, transaction *mode
 	if transaction.Uid <= 0 {
 		return errs.ErrUserIdInvalid
 	}
+	unlock := lockReconciliationAccounts(transaction.Uid, transaction.AccountId, transaction.RelatedAccountId)
+	defer unlock()
 
 	// Check whether account id is valid
 	err := s.isAccountIdValid(transaction)
@@ -629,6 +631,9 @@ func (s *TransactionService) CreateTransaction(c core.Context, transaction *mode
 	userDataDb := s.UserDataDB(transaction.Uid)
 
 	return userDataDb.DoTransaction(c, func(sess datastore.DatabaseSession) error {
+		if lockErr := lockReconciliationAccountRowsInSession(sess, transaction.Uid, []int64{transaction.AccountId, transaction.RelatedAccountId}, now, supportsReconciliationRowLocking()); lockErr != nil {
+			return lockErr
+		}
 		return s.doCreateTransaction(c, userDataDb, sess, transaction, transactionTagIndexes, tagIds, pictureIds, pictureUpdateModel)
 	})
 }
@@ -843,6 +848,15 @@ func (s *TransactionService) ModifyTransaction(c core.Context, transaction *mode
 	if transaction.Uid <= 0 {
 		return errs.ErrUserIdInvalid
 	}
+	unlock, lockedAccountIds, lockErr := s.lockTransactionAccounts(c, transaction.Uid, transaction.TransactionId, transaction.AccountId, transaction.RelatedAccountId)
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlock()
+	lockedAccountSet := make(map[int64]bool, len(lockedAccountIds))
+	for _, accountId := range lockedAccountIds {
+		lockedAccountSet[accountId] = true
+	}
 
 	if transaction.Type != models.TRANSACTION_DB_TYPE_MODIFY_BALANCE &&
 		transaction.Type != models.TRANSACTION_DB_TYPE_INCOME &&
@@ -895,6 +909,9 @@ func (s *TransactionService) ModifyTransaction(c core.Context, transaction *mode
 	}
 
 	err := s.UserDataDB(transaction.Uid).DoTransaction(c, func(sess datastore.DatabaseSession) error {
+		if lockErr := lockReconciliationAccountRowsInSession(sess, transaction.Uid, lockedAccountIds, now, supportsReconciliationRowLocking()); lockErr != nil {
+			return lockErr
+		}
 		// Get and verify current transaction
 		oldTransaction := &models.Transaction{}
 		has, err := sess.ID(transaction.TransactionId).Where("uid=? AND deleted=?", transaction.Uid, false).Get(oldTransaction)
@@ -904,6 +921,9 @@ func (s *TransactionService) ModifyTransaction(c core.Context, transaction *mode
 			return err
 		} else if !has {
 			return errs.ErrTransactionNotFound
+		}
+		if !lockedAccountSet[oldTransaction.AccountId] || (oldTransaction.RelatedAccountId > 0 && !lockedAccountSet[oldTransaction.RelatedAccountId]) {
+			return errs.ErrSystemIsBusy
 		}
 
 		if oldTransaction.Type != models.TRANSACTION_DB_TYPE_MODIFY_BALANCE &&
@@ -1899,6 +1919,15 @@ func (s *TransactionService) DeleteTransaction(c core.Context, uid int64, transa
 	if uid <= 0 {
 		return errs.ErrUserIdInvalid
 	}
+	unlock, lockedAccountIds, lockErr := s.lockTransactionAccounts(c, uid, transactionId)
+	if lockErr != nil {
+		return lockErr
+	}
+	defer unlock()
+	lockedAccountSet := make(map[int64]bool, len(lockedAccountIds))
+	for _, accountId := range lockedAccountIds {
+		lockedAccountSet[accountId] = true
+	}
 
 	now := time.Now().Unix()
 
@@ -1918,6 +1947,9 @@ func (s *TransactionService) DeleteTransaction(c core.Context, uid int64, transa
 	}
 
 	return s.UserDataDB(uid).DoTransaction(c, func(sess datastore.DatabaseSession) error {
+		if lockErr := lockReconciliationAccountRowsInSession(sess, uid, lockedAccountIds, now, supportsReconciliationRowLocking()); lockErr != nil {
+			return lockErr
+		}
 		// Get and verify current transaction
 		oldTransaction := &models.Transaction{}
 		has, err := sess.ID(transactionId).Where("uid=? AND deleted=?", uid, false).Get(oldTransaction)
@@ -1926,6 +1958,9 @@ func (s *TransactionService) DeleteTransaction(c core.Context, uid int64, transa
 			return err
 		} else if !has {
 			return errs.ErrTransactionNotFound
+		}
+		if !lockedAccountSet[oldTransaction.AccountId] || (oldTransaction.RelatedAccountId > 0 && !lockedAccountSet[oldTransaction.RelatedAccountId]) {
+			return errs.ErrSystemIsBusy
 		}
 
 		// Get and verify source and destination account
@@ -2050,6 +2085,9 @@ func (s *TransactionService) DeleteAllTransactions(c core.Context, uid int64, de
 	if uid <= 0 {
 		return errs.ErrUserIdInvalid
 	}
+	// Serialize with reconciliation batch commands and clear state.
+	unlock := Reconciliations.lockUser(uid)
+	defer unlock()
 
 	now := time.Now().Unix()
 
@@ -2075,6 +2113,9 @@ func (s *TransactionService) DeleteAllTransactions(c core.Context, uid int64, de
 	}
 
 	return s.UserDataDB(uid).DoTransaction(c, func(sess datastore.DatabaseSession) error {
+		if lockErr := lockReconciliationLedgerRowInSession(sess, uid, now); lockErr != nil {
+			return lockErr
+		}
 		// Update all transactions to deleted
 		_, err := sess.Cols("deleted", "deleted_unix_time").Where("uid=? AND deleted=?", uid, false).Update(updateModel)
 
@@ -2103,6 +2144,14 @@ func (s *TransactionService) DeleteAllTransactions(c core.Context, uid int64, de
 			return err
 		}
 
+		// Invalidate reconciliation previews and mappings that belonged to the
+		// ledger before this clear. Missing optional tables are tolerated; other
+		// write errors abort the clear so the ledger and reconciliation cannot
+		// silently diverge.
+		if err = bumpReconciliationLedgerEpoch(sess, uid, now); err != nil {
+			return err
+		}
+
 		return nil
 	})
 }
@@ -2112,6 +2161,8 @@ func (s *TransactionService) DeleteAllTransactionsOfAccount(c core.Context, uid 
 	if uid <= 0 {
 		return errs.ErrUserIdInvalid
 	}
+	unlock := Reconciliations.lockUser(uid)
+	defer unlock()
 
 	if accountId <= 0 {
 		return errs.ErrAccountIdInvalid
@@ -2717,9 +2768,14 @@ func (s *TransactionService) doCreateTransaction(c core.Context, database datast
 
 	if err != nil || createdRows < 1 { // maybe another transaction has same time
 		if err != nil {
+			if !isDuplicateKeyError(err) {
+				log.Errorf(c, "[transactions.doCreateTransaction] failed to add transaction, because %s", err.Error())
+				return err
+			}
 			log.Warnf(c, "[transactions.doCreateTransaction] cannot create trasaction, because %s, regenerate transaction time value", err.Error())
 		} else {
-			log.Warnf(c, "[transactions.doCreateTransaction] cannot create trasaction, regenerate transaction time value")
+			log.Errorf(c, "[transactions.doCreateTransaction] cannot create trasaction, because no row was inserted")
+			return errs.ErrDatabaseOperationFailed
 		}
 
 		err = database.RollbackToSavePoint(sess, insertTransactionSavePointName)

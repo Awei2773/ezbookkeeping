@@ -13,6 +13,7 @@ const fixtureDir = path.join(repoRoot, 'testdata', 'reconciliation', 'fixtures')
 const username = `recon${Date.now()}`;
 console.log('[e2e] username', username);
 const password = 'password123';
+const fixturePeriod = '2026-12';
 
 function log(step) {
     console.log(`[e2e] ${step}`);
@@ -78,6 +79,7 @@ async function seedUser() {
     await addAccount('微信零钱', 4, '0');
     await addAccount('支付宝余额', 4, '0');
     await addAccount('招行信用卡', 3, '0');
+    await addAccount('天天基金', 7, '0');
     const accounts = await api('GET', 'accounts/list.json', { token });
     const accountIdByName = Object.fromEntries(accounts.map((account) => [account.name, account.id]));
     const categoryMap = await api('GET', 'transaction/categories/list.json', { token });
@@ -108,7 +110,7 @@ async function seedUser() {
     }
     await addTransaction({ type: 3, categoryName: '餐饮', time: '2026-12-15T04:00:00Z', accountName: '微信零钱', amount: 2200, comment: '巷口面馆 工作午餐' });
     await addTransaction({ type: 3, categoryName: '学习', time: '2026-12-08T02:00:00Z', accountName: '支付宝余额', amount: 1600, comment: '山间书店 图书' });
-    return { token };
+    return { token, accountIdByName };
 }
 
 async function login(page) {
@@ -130,6 +132,18 @@ async function clickNav(page, label) {
     await page.waitForTimeout(500);
 }
 
+async function selectWorkspacePeriod(page, period) {
+    const input = page.locator('.recon-period-bar input[type=month]').first();
+    await input.waitFor({ state: 'visible', timeout: 60000 });
+    if ((await input.inputValue()) === period) {
+        return;
+    }
+    const response = page.waitForResponse((item) => item.url().includes('/reconciliation/rows.json?period=')
+        && item.url().includes(`period=${period}`), { timeout: 60000 });
+    await input.fill(period);
+    await response;
+}
+
 function shiftPeriod(period, delta) {
     let [year, month] = period.split('-').map(Number);
     month += delta;
@@ -145,7 +159,7 @@ function shiftPeriod(period, delta) {
 }
 
 async function main() {
-    const { token } = await seedUser();
+    const { token, accountIdByName } = await seedUser();
     const candidates = [
         process.env.CHROMIUM_PATH,
         '/usr/bin/chromium',
@@ -189,7 +203,7 @@ async function main() {
         log('parse files and verify the real preview');
         const previewPromise = page.waitForResponse((response) => response.url().includes('/reconciliation/batches/preview.json'), { timeout: 120000 });
         await page.getByRole('button', { name: 'Parse Files' }).click();
-        await page.getByRole('heading', { name: 'Import Preview' }).waitFor({ timeout: 120000 });
+        await page.getByRole('heading', { name: 'Analyze And Confirm Accounts' }).waitFor({ timeout: 120000 });
         const previewResponse = await previewPromise;
         const preview = (await previewResponse.json()).result;
         assert.equal(preview.counts.new, 6, 'preview should contain 6 new events');
@@ -199,16 +213,33 @@ async function main() {
         assert.equal(preview.files.length, 4, 'preview should list all four source files');
         assert.ok(preview.coverage.cells.some((cell) => cell.status === 'partial'), 'coverage must come from parsed date evidence, not auto-complete');
         const bodyText = await page.locator('body').innerText();
-        for (const expected of ['青禾百货', '招行储蓄卡_2026-12.pdf', '微信支付_2026-12.xlsx', 'Question 2', 'Ignore 1']) {
-            assert.ok(bodyText.includes(expected), `preview should display ${expected}`);
+        for (const expected of ['招行储蓄卡_2026-12.pdf', '微信支付_2026-12.xlsx']) {
+            assert.ok(bodyText.includes(expected), `analysis should display ${expected}`);
         }
 
-        log('modify the parsed flow ranges in the preview');
+        log('modify the parsed flow ranges and confirm source accounts');
         for (const file of preview.files.filter((item) => item.status === 'ok')) {
             const labelName = file.name || file.fileId;
             await page.getByLabel(`Start Date ${labelName}`).fill('2026-12-01');
             await page.getByLabel(`End Date ${labelName}`).fill('2026-12-31');
         }
+        const confirmResponsePromise = page.waitForResponse((response) => response.url().includes('/reconciliation/batches/confirm_accounts.json'), { timeout: 120000 });
+        await page.getByRole('button', { name: 'Confirm Accounts And Continue' }).click();
+        const confirmResponse = await confirmResponsePromise;
+        const confirmedPreview = (await confirmResponse.json()).result;
+        await page.getByRole('heading', { name: 'Confirm Entry' }).waitFor({ timeout: 120000 });
+        const entryBodyText = await page.locator('body').innerText();
+        for (const expected of ['青禾百货', 'Question 2', 'Ignore 1']) {
+            assert.ok(entryBodyText.includes(expected), `entry preview should display ${expected}`);
+        }
+        const bankFundedEvent = (confirmedPreview.events || []).find((event) => event.source === 'wechat'
+            && event.accountId === accountIdByName['招行储蓄卡']);
+        assert.ok(bankFundedEvent, 'confirmed preview should include a bank-funded WeChat event');
+        const entryRows = await page.locator('table tbody tr').allInnerTexts();
+        const bankFundedRow = entryRows.find((text) => text.includes(bankFundedEvent.name || bankFundedEvent.description)
+            && text.includes('招行储蓄卡'));
+        assert.ok(bankFundedRow, 'entry preview account column should show the actual funding bank account');
+        assert.ok(!bankFundedRow.includes('微信零钱'), 'bank-funded WeChat entry must not post to the wallet account');
 
         log('confirm import and observe the commit request carries the modified range');
         const commitRequestPromise = page.waitForRequest((request) => request.url().includes('/reconciliation/batches/commit.json'), { timeout: 60000 });
@@ -232,6 +263,7 @@ async function main() {
 
         log('read back transactions, pending review, accounts and batches in the workspace');
         await clickNav(page, 'Transactions');
+        await selectWorkspacePeriod(page, fixturePeriod);
         await page.getByText('青禾百货-储蓄卡出资').first().waitFor({ timeout: 30000 });
         await clickNav(page, 'Pending Review');
         await page.getByText('Fix By Statement').first().waitFor({ timeout: 30000 });
@@ -271,14 +303,16 @@ async function main() {
         assert.equal(balances['微信零钱'], '-2200');
         assert.equal(balances['支付宝余额'], '-1600');
         assert.equal(balances['招行信用卡'], '-9000');
+        assert.equal(balances['天天基金'], '8000');
 
         log('verify historical period readback directly through the real API');
-        const currentMeta = await api('GET', 'reconciliation/meta.json', { token });
+        const currentMeta = await api('GET', `reconciliation/meta.json?period=${fixturePeriod}`, { token });
         const currentPeriod = currentMeta.period;
+        assert.equal(currentPeriod, fixturePeriod);
         const previousPeriod = shiftPeriod(currentPeriod, -1);
         const currentRows = await api('GET', `reconciliation/rows.json?period=${currentPeriod}`, { token });
         const previousRows = await api('GET', `reconciliation/rows.json?period=${previousPeriod}`, { token });
-        assert.equal(currentRows.rows.length, 8, 'current period should return all December rows');
+        assert.equal(currentRows.rows.length, 9, 'fixture period should return all December rows');
         assert.equal(previousRows.rows.length, 0, 'previous period should not leak current-month rows');
         const previousMeta = await api('GET', `reconciliation/meta.json?period=${previousPeriod}`, { token });
         assert.equal(previousMeta.period, previousPeriod);
@@ -296,6 +330,7 @@ async function main() {
         await clickNav(page, 'Transactions');
         const periodInput = page.locator('.recon-period-bar input[type=month]').first();
         await periodInput.waitFor({ timeout: 30000 });
+        await selectWorkspacePeriod(page, currentPeriod);
         assert.equal(await periodInput.inputValue(), currentPeriod);
         const previousRequest = page.waitForResponse((response) => response.url().includes('/reconciliation/rows.json?period=')
             && response.url().includes(`period=${previousPeriod}`), { timeout: 30000 });
@@ -334,6 +369,7 @@ async function main() {
         const page2 = await context2.newPage();
         await login(page2);
         await openWorkspace(page2, 'transactions');
+        await selectWorkspacePeriod(page2, fixturePeriod);
         await page2.getByText('青禾百货-储蓄卡出资').first().waitFor({ timeout: 60000 });
         await clickNav(page2, 'Accounts');
         await page2.getByText('455.00').first().waitFor({ timeout: 60000 });

@@ -21,7 +21,7 @@
                 </v-alert>
                 <v-progress-linear :indeterminate="true" v-if="store.loading" class="mb-3" />
 
-                <div v-if="store.snapshot && store.meta" class="recon-period-bar">
+                <div v-if="showPeriodBar" class="recon-period-bar">
                     <v-btn :icon="mdiChevronLeft" variant="outlined" size="small" density="comfortable"
                            :aria-label="tt('Previous Period')" :disabled="store.loading" @click="store.shiftCurrentPeriod(-1)" />
                     <input type="month" class="recon-month-input" :value="currentPeriodValue" :disabled="store.loading"
@@ -35,7 +35,8 @@
                     <home-panel v-if="store.screen === 'home'" />
                     <transactions-panel v-else-if="store.screen === 'transactions'" />
                     <import-panel v-else-if="store.screen === 'import'" />
-                    <preview-panel v-else-if="store.screen === 'preview'" />
+                    <analysis-panel v-else-if="store.screen === 'preview'" />
+                    <entry-panel v-else-if="store.screen === 'entry'" />
                     <result-panel v-else-if="store.screen === 'result'" />
                     <review-panel v-else-if="store.screen === 'review'" />
                     <accounts-panel v-else-if="store.screen === 'accounts'" />
@@ -86,7 +87,8 @@ import MainPageLayout from '@/components/desktop/MainPageLayout.vue';
 import HomePanel from './panels/HomePanel.vue';
 import TransactionsPanel from './panels/TransactionsPanel.vue';
 import ImportPanel from './panels/ImportPanel.vue';
-import PreviewPanel from './panels/PreviewPanel.vue';
+import AnalysisPanel from './panels/AnalysisPanel.vue';
+import EntryPanel from './panels/EntryPanel.vue';
 import ResultPanel from './panels/ResultPanel.vue';
 import ReviewPanel from './panels/ReviewPanel.vue';
 import AccountsPanel from './panels/AccountsPanel.vue';
@@ -137,6 +139,8 @@ const navItems: { screen: WorkspaceScreen; label: string; icon: string }[] = [
 const reviewBadge = computed<number>(() => store.view?.home.todoCount ?? 0);
 
 const currentPeriodValue = computed<string>(() => store.meta?.period ?? '');
+const showPeriodBar = computed<boolean>(() => !!store.snapshot && !!store.meta
+    && !['import', 'preview', 'entry', 'result'].includes(store.screen));
 
 function onPeriodChange(event: Event): void {
     const input = event.target as HTMLInputElement;
@@ -154,6 +158,9 @@ function isActive(screen: WorkspaceScreen): boolean {
     }
     if (screen === 'accounts' && store.screen === 'invest') {
         return false;
+    }
+    if (screen === 'import' && ['preview', 'entry'].includes(store.screen)) {
+        return true;
     }
     return false;
 }
@@ -177,7 +184,7 @@ function applyQuery(): void {
     }
 }
 
-const SCREENS: WorkspaceScreen[] = ['home', 'transactions', 'import', 'preview', 'result', 'review',
+const SCREENS: WorkspaceScreen[] = ['home', 'transactions', 'import', 'preview', 'entry', 'result', 'review',
     'accounts', 'statement', 'coverage', 'stats', 'batches', 'invest', 'settings'];
 
 function isFileDrag(event: DragEvent): boolean {

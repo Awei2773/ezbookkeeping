@@ -41,6 +41,9 @@ type DatabaseSession interface {
 	// Where sets the query condition
 	Where(query any, args ...any) DatabaseSession
 
+	// ForUpdate marks the next query as SELECT ... FOR UPDATE (MySQL/Postgres)
+	ForUpdate() DatabaseSession
+
 	// ID sets the primary key condition
 	ID(id any) DatabaseSession
 
@@ -132,6 +135,12 @@ func (s *XOrmSession) Exec(sqlOrArgs ...any) (sql.Result, error) {
 // Where sets the query condition
 func (s *XOrmSession) Where(query any, args ...any) DatabaseSession {
 	s.Session.Where(query, args...)
+	return s
+}
+
+// ForUpdate marks the next query as SELECT ... FOR UPDATE (MySQL/Postgres)
+func (s *XOrmSession) ForUpdate() DatabaseSession {
+	s.Session.ForUpdate()
 	return s
 }
 

@@ -96,14 +96,15 @@ func findHeaderLine(lines []*datatable.PlainTextDataTableLineData, predicate fun
 	return -1
 }
 
-func parsePaymentParts(value string) []*rc.PaymentPart {
-	value = strings.TrimSpace(value)
+func parsePaymentParts(value string) ([]*rc.PaymentPart, bool) {
+	value = rc.CleanDisplayValue(value)
 	if value == "" {
-		return nil
+		return nil, false
 	}
-	pieces := regexp.MustCompile(`[;；\n]`).Split(value, -1)
+	pieces := regexp.MustCompile(`[;；\n&＆]`).Split(value, -1)
 	parts := make([]*rc.PaymentPart, 0, len(pieces))
 	partPattern := regexp.MustCompile(`^\s*(.*?)\s*[:：]\s*(-?[0-9][0-9,]*\.?\d*)\s*$`)
+	invalid := false
 	for _, piece := range pieces {
 		piece = strings.TrimSpace(piece)
 		if piece == "" {
@@ -111,17 +112,46 @@ func parsePaymentParts(value string) []*rc.PaymentPart {
 		}
 		if match := partPattern.FindStringSubmatch(piece); len(match) == 3 {
 			minor, err := rc.ParseAmountMinor(match[2])
-			if err == nil {
-				parts = append(parts, &rc.PaymentPart{AccountHint: strings.TrimSpace(match[1]), AmountMinor: minor})
+			if err == nil && minor > 0 {
+				parts = append(parts, &rc.PaymentPart{AccountHint: strings.TrimSpace(match[1]), AmountMinor: minor, AmountDeclared: true})
+			} else {
+				// Keep a malformed funding clause visible instead of dropping it
+				// and letting the row fall back to the platform wallet.
+				invalid = true
 			}
+			continue
+		}
+		if strings.ContainsAny(piece, ":：") {
+			// A funding clause that declares an amount separator but does not
+			// parse as a valid amount must not be treated as a pure account hint.
+			invalid = true
+			continue
+		}
+		// Discounts can be exported alongside the actual funding method, for
+		// example "花呗&碰一下立减". They do not represent funding accounts and
+		// must not make a single funding source look like a combination payment.
+		if isPaymentDiscount(piece) {
 			continue
 		}
 		parts = append(parts, &rc.PaymentPart{AccountHint: piece})
 	}
 	if len(parts) == 0 {
-		return nil
+		return nil, invalid || strings.TrimSpace(value) != ""
 	}
-	return parts
+	return parts, invalid
+}
+
+func isPaymentDiscount(value string) bool {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return false
+	}
+	for _, marker := range []string{"立减", "红包", "补贴", "优惠", "折扣", "抵扣", "满减"} {
+		if strings.Contains(value, marker) {
+			return true
+		}
+	}
+	return false
 }
 
 func parseCsvByKind(kind string, data []byte) (*rc.ParsedFile, error) {
@@ -173,6 +203,7 @@ func parseSimpleCsv(kind string, lines []*datatable.PlainTextDataTableLineData, 
 	externalIndex := findColumnIndex(header, "交易单号", "交易订单号", "订单号", "transaction_id", "external_id")
 	statusIndex := findColumnIndex(header, "status", "状态", "交易状态")
 	relatedIndex := findColumnIndex(header, "原交易订单号", "原交易单号", "原订单号", "原交易号")
+	paymentIndex := findColumnIndex(header, "收/付款方式", "付款方式", "支付方式", "资金渠道", "payment")
 	if dateIndex < 0 || amountIndex < 0 {
 		return nil, rc.NewParseError("CSV 缺少日期或金额列", "")
 	}
@@ -232,6 +263,9 @@ func parseSimpleCsv(kind string, lines []*datatable.PlainTextDataTableLineData, 
 			RelatedExternalId: rowCell(items, relatedIndex),
 		}
 		row.SetDisplay(rowCell(items, descriptionIndex))
+		if paymentIndex >= 0 {
+			row.PaymentParts, row.PaymentPartsInvalid = parsePaymentParts(rowCell(items, paymentIndex))
+		}
 		if status := row.Status; strings.Contains(status, "关闭") || strings.Contains(status, "失败") {
 			row.DeclaredClosed = true
 		}
@@ -340,11 +374,9 @@ func parseAlipayCsv(kind string, lines []*datatable.PlainTextDataTableLineData, 
 		if merchantId := rowCell(items, merchantIndex); merchantId != "" && row.ExternalId == "" {
 			row.ExternalId = merchantId
 		}
-		row.PaymentParts = parsePaymentParts(rowCell(items, fundingIndex))
-		if !strings.Contains(row.Status, "关闭") && amount > 0 &&
-			(strings.Contains(row.Status, "退款") || strings.Contains(row.Status, "退税")) {
-			row.IsRefund = true
-		}
+		parts, partsInvalid := parsePaymentParts(rowCell(items, fundingIndex))
+		row.PaymentParts = parts
+		row.PaymentPartsInvalid = partsInvalid
 		direction := strings.TrimSpace(rowCell(items, directionIndex))
 		closed := strings.Contains(row.Status, "关闭")
 		switch {
@@ -352,9 +384,16 @@ func parseAlipayCsv(kind string, lines []*datatable.PlainTextDataTableLineData, 
 			row.DeclaredClosed = true
 			row.AmountMinor = 0
 			row.Role = "zero"
-		case direction == "收入" || strings.Contains(row.Status, "退款成功") || strings.Contains(row.Status, "退税成功"):
+		case direction == "收入":
 			row.AmountMinor = abs64(amount)
 			row.Role = "income"
+			// Only an incoming row can be the refund action. An original
+			// spending row may still carry "已全额退款" as its terminal state;
+			// the original must remain an expense and the separate refund row
+			// is the income/negative-expense event.
+			if strings.Contains(row.Status, "退款") || strings.Contains(row.Status, "退税") {
+				row.IsRefund = true
+			}
 		case direction == "支出":
 			row.AmountMinor = -abs64(amount)
 			row.Role = "expense"

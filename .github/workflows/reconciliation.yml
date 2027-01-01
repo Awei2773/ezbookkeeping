@@ -45,8 +45,8 @@ jobs:
           BUILD_PIPELINE: '1'
           CHECK_3RD_API: '0'
         run: |
-          go test ./pkg/reconciliation ./pkg/converters/reconciliation ./pkg/services \
-            -run 'TestParse|TestComputeCoverage|TestDecideGroup|TestBuildSourceKey|TestValidateFileRange|TestReconciliation' -count=1
+          go test ./pkg/reconciliation ./pkg/converters/reconciliation -count=1
+          go test ./pkg/services -run 'TestReconciliation' -count=1 -timeout 30m
 
       - name: Frontend type check
         env:

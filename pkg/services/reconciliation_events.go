@@ -35,6 +35,10 @@ func newReconciliationEventRecord(uid int64, batchId string, rev int32, event *m
 	if err != nil {
 		return nil, err
 	}
+	claimEvidenceJson, err := json.Marshal(event.ClaimEvidence)
+	if err != nil {
+		return nil, err
+	}
 	return &models.ReconciliationEvent{
 		EventId:               event.EventId,
 		Uid:                   uid,
@@ -67,6 +71,9 @@ func newReconciliationEventRecord(uid int64, batchId string, rev int32, event *m
 		ExternalId:            truncateRunes(event.ExternalId, 128),
 		RelatedExternalId:     truncateRunes(event.RelatedExternalId, 128),
 		MatchedTransactionIds: string(matchedIdsJson),
+		TransferAccountId:     truncateRunes(event.TransferAccountId, 128),
+		TransferDirection:     truncateRunes(event.TransferDirection, 8),
+		ClaimEvidence:         string(claimEvidenceJson),
 		CreatedUnixTime:       now,
 		UpdatedUnixTime:       now,
 	}, nil
@@ -103,6 +110,8 @@ func previewEventFromRecord(record *models.ReconciliationEvent) (*models.Reconci
 		IsRefund:          record.IsRefund,
 		ExternalId:        record.ExternalId,
 		RelatedExternalId: record.RelatedExternalId,
+		TransferAccountId: record.TransferAccountId,
+		TransferDirection: record.TransferDirection,
 	}
 	if record.Components != "" {
 		if err := json.Unmarshal([]byte(record.Components), &event.Components); err != nil {
@@ -111,6 +120,11 @@ func previewEventFromRecord(record *models.ReconciliationEvent) (*models.Reconci
 	}
 	if record.MatchedTransactionIds != "" {
 		if err := json.Unmarshal([]byte(record.MatchedTransactionIds), &event.MatchedTransactionIds); err != nil {
+			return nil, err
+		}
+	}
+	if record.ClaimEvidence != "" {
+		if err := json.Unmarshal([]byte(record.ClaimEvidence), &event.ClaimEvidence); err != nil {
 			return nil, err
 		}
 	}
@@ -141,16 +155,26 @@ func (s *ReconciliationService) loadPreviewRevision(c core.Context, uid int64, b
 		// event table existed: their event list is still inside Data. Move it to
 		// reconciliation_event on first read and return it immediately.
 		legacyEvents := result.Events
+		config := s.CurrentConfig()
+		if config == nil || !config.EnableReconciliationWrite {
+			// A read-only deployment must not write during a GET. The legacy
+			// JSON remains the compatible read path until writes are enabled.
+			return result, nil
+		}
 		now := s.now()
 		legacyRecords := make([]*models.ReconciliationEvent, 0, len(legacyEvents))
 		for _, event := range legacyEvents {
 			eventRecord, recordErr := newReconciliationEventRecord(uid, batchId, rev, event, now)
-			if recordErr == nil {
-				legacyRecords = append(legacyRecords, eventRecord)
+			if recordErr != nil {
+				return nil, recordErr
 			}
+			legacyRecords = append(legacyRecords, eventRecord)
+		}
+		if len(legacyRecords) != len(legacyEvents) {
+			return nil, errs.ErrReconciliationEventNotFound
 		}
 		if len(legacyRecords) > 0 {
-			_ = s.UserDataDB(uid).DoTransaction(c, func(sess datastore.DatabaseSession) error {
+			migrationErr := s.UserDataDB(uid).DoTransaction(c, func(sess datastore.DatabaseSession) error {
 				for _, eventRecord := range legacyRecords {
 					if _, insertErr := sess.Insert(eventRecord); insertErr != nil {
 						return insertErr
@@ -158,8 +182,22 @@ func (s *ReconciliationService) loadPreviewRevision(c core.Context, uid int64, b
 				}
 				return nil
 			})
+			if migrationErr != nil {
+				// A concurrent reader may have migrated the same revision. If
+				// the full set is now present, continue from the table.
+				var migrated []*models.ReconciliationEvent
+				if queryErr := s.UserDataDB(uid).NewSession(c).Where("uid=? AND batch_id=? AND rev=?", uid, batchId, rev).Find(&migrated); queryErr == nil && len(migrated) >= len(legacyRecords) {
+					records = migrated
+				} else {
+					return nil, migrationErr
+				}
+			} else {
+				records = legacyRecords
+			}
 		}
-		return result, nil
+		if len(records) == 0 {
+			return result, nil
+		}
 	}
 	events := make([]*models.ReconciliationPreviewEvent, 0, len(records))
 	for _, eventRecord := range records {

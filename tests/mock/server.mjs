@@ -25,7 +25,7 @@ app.get('/mobile/server_settings.js', sendSettings);
 // 3. msw 对账 API 处理器
 app.use(createMiddleware(...handlers));
 
-// 4. 真实 App 静态产物（方案 A：npm run build 产出 dist 后，由本服务直接伺服）
+// 4. 真实 App 正式静态产物（方案 A：npm run build:release -- --confirm-release 产出 dist 后，由本服务直接伺服）
 const distDir = path.resolve('dist');
 if (fs.existsSync(distDir)) {
     app.use(express.static(distDir));

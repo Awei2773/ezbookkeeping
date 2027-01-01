@@ -168,7 +168,7 @@ func parseSavingsPDF(text string, pages int) (*rc.ParsedFile, error) {
 			if !ok {
 				continue
 			}
-			amount, err := rc.ParseAmountMinor(simpleMatch[3])
+			amount, err := rc.ParseAmountMinor(simpleMatch[4])
 			if err != nil {
 				return nil, rc.NewParseError("金额格式无法识别", "第 "+itoa(index+1)+" 行")
 			}
@@ -189,8 +189,8 @@ func parseSavingsPDF(text string, pages int) (*rc.ParsedFile, error) {
 				BalanceAfter: &balance,
 				Status:       "交易成功",
 			}
-			row.Type = rc.CleanDisplayValue(simpleMatch[2])
-			row.SetDisplay(simpleMatch[2])
+			row.Type = rc.CleanDisplayValue(simpleMatch[3])
+			row.SetDisplay(simpleMatch[3])
 			assignRole(row)
 			if row.AmountMinor > 0 && strings.Contains(row.FullText(), "退款") {
 				row.IsRefund = true

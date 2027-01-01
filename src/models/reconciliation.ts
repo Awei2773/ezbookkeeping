@@ -32,6 +32,7 @@ export interface ReconciliationAnalyzeRequest {
     readonly batchId: string;
     readonly fileIds: string[];
     readonly accountIds: string[];
+    readonly requireAccountConfirmation?: boolean;
 }
 
 export interface ReconciliationAnalyzeResponse {
@@ -79,6 +80,12 @@ export interface ReconciliationPreviewCounts {
     readonly ignore: number;
 }
 
+export interface ReconciliationAccountCandidate {
+    readonly accountId: string;
+    readonly name?: string;
+    readonly kind?: string;
+}
+
 export interface ReconciliationPreviewFile {
     readonly fileId: string;
     readonly name?: string;
@@ -95,12 +102,28 @@ export interface ReconciliationPreviewFile {
     readonly error?: string;         // 错误位置/原因
     readonly duplicate?: boolean;
     readonly note?: string;
+    readonly accountId?: string;
+    readonly accountConfirmed?: boolean;
+    readonly accountCandidates?: ReconciliationAccountCandidate[];
 }
 
 export interface ReconciliationFileRange {
     readonly fileId: string;
     readonly start: string;
     readonly end: string;
+}
+
+export interface ReconciliationConfirmAccountFile {
+    readonly fileId: string;
+    readonly accountId: string;
+    readonly start: string;
+    readonly end: string;
+}
+
+export interface ReconciliationConfirmAccountsRequest {
+    readonly batchId: string;
+    readonly previewRev: number;
+    readonly files: ReconciliationConfirmAccountFile[];
 }
 
 export interface ReconciliationCoverageCell {

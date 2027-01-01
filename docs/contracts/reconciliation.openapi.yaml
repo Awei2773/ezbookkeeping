@@ -1,9 +1,9 @@
 openapi: 3.1.0
 info:
   title: ezBookkeeping 多源对账 · 最小契约
-  version: 0.4.0
+  version: 0.5.0
   description: |
-    覆盖演示全流程的最小接口：创建批次、上传、分析、预览、提交、进度、重试，
+    覆盖演示全流程的最小接口：创建批次、上传、分析、确认账户、预览、提交、进度、重试，
     以及一个原生交易只读投影。金额单位为分，时间为 Unix 秒，原生 ID 为十进制字符串。
     新增请求拒绝未知字段，响应允许新增字段。写入命令返回 HTTP 200 表示已受理，
     是否完成读 result.state。
@@ -70,6 +70,28 @@ paths:
         content:
           application/json:
             schema: { $ref: '#/components/schemas/Analyze' }
+
+  /api/v1/reconciliation/batches/confirm_accounts.json:
+    post:
+      operationId: confirmAccounts
+      summary: 确认每份账单的来源账户与流水时间，并返回入账预览
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/PreviewReply' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/ServerError' }
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ConfirmAccounts' }
 
   /api/v1/reconciliation/batches/preview.json:
     get:
@@ -326,6 +348,7 @@ components:
           type: array
           items: { $ref: '#/components/schemas/TransactionId' }
           uniqueItems: true
+        requireAccountConfirmation: { type: boolean }
       required: [batchId, fileIds, accountIds]
       additionalProperties: false
 
@@ -423,8 +446,48 @@ components:
         error: { type: string }
         duplicate: { type: boolean }
         note: { type: string }
+        accountId: { $ref: '#/components/schemas/TransactionId' }
+        accountConfirmed: { type: boolean }
+        accountCandidates:
+          type: array
+          items: { $ref: '#/components/schemas/PreviewAccountCandidate' }
       required: [fileId, kind, status]
       additionalProperties: true
+
+    PreviewAccountCandidate:
+      type: object
+      properties:
+        accountId: { $ref: '#/components/schemas/TransactionId' }
+        name: { type: string }
+        kind: { type: string }
+      required: [accountId]
+      additionalProperties: true
+
+    ConfirmAccountFile:
+      type: object
+      properties:
+        fileId: { type: string, minLength: 1 }
+        accountId: { $ref: '#/components/schemas/TransactionId' }
+        start:
+          type: string
+          pattern: '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+        end:
+          type: string
+          pattern: '^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$'
+      required: [fileId, accountId, start, end]
+      additionalProperties: false
+
+    ConfirmAccounts:
+      type: object
+      properties:
+        batchId: { type: string, minLength: 1 }
+        previewRev: { type: integer, minimum: 1, maximum: 9007199254740991 }
+        files:
+          type: array
+          minItems: 1
+          items: { $ref: '#/components/schemas/ConfirmAccountFile' }
+      required: [batchId, previewRev, files]
+      additionalProperties: false
 
     CoverageCell:
       type: object

@@ -13,7 +13,9 @@
   },
   "scripts": {
     "serve": "cross-env NODE_ENV=development vite",
-    "build": "cross-env NODE_ENV=production vite build",
+    "build": "sh scripts/build-test.sh",
+    "build:test": "sh scripts/build-test.sh",
+    "build:release": "sh scripts/build-release.sh",
     "serve:dist": "vite preview",
     "lint": "vue-tsc --noEmit && eslint . --fix",
     "test": "vitest run",

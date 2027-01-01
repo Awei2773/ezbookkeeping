@@ -55,6 +55,23 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/reconciliation/batches/confirm_accounts.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /** 确认每份账单的来源账户与流水时间，并返回入账预览 */
+        post: operations["confirmAccounts"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/reconciliation/batches/preview.json": {
         parameters: {
             query?: never;
@@ -195,6 +212,7 @@ export interface components {
             batchId: string;
             fileIds: string[];
             accountIds: components["schemas"]["TransactionId"][];
+            requireAccountConfirmation?: boolean;
         };
         AnalyzeResult: {
             batchId: string;
@@ -270,8 +288,29 @@ export interface components {
             error?: string;
             duplicate?: boolean;
             note?: string;
+            accountId?: components["schemas"]["TransactionId"];
+            accountConfirmed?: boolean;
+            accountCandidates?: components["schemas"]["PreviewAccountCandidate"][];
         } & {
             [key: string]: unknown;
+        };
+        PreviewAccountCandidate: {
+            accountId: components["schemas"]["TransactionId"];
+            name?: string;
+            kind?: string;
+        } & {
+            [key: string]: unknown;
+        };
+        ConfirmAccountFile: {
+            fileId: string;
+            accountId: components["schemas"]["TransactionId"];
+            start: string;
+            end: string;
+        };
+        ConfirmAccounts: {
+            batchId: string;
+            previewRev: number;
+            files: components["schemas"]["ConfirmAccountFile"][];
         };
         CoverageCell: {
             accountId: components["schemas"]["TransactionId"];
@@ -542,6 +581,36 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthorized"];
             403: components["responses"]["Forbidden"];
+            500: components["responses"]["ServerError"];
+        };
+    };
+    confirmAccounts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfirmAccounts"];
+            };
+        };
+        responses: {
+            /** @description 成功 */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["PreviewReply"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthorized"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["Conflict"];
             500: components["responses"]["ServerError"];
         };
     };
