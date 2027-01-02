@@ -230,6 +230,48 @@ paths:
         '403': { $ref: '#/components/responses/Forbidden' }
         '500': { $ref: '#/components/responses/ServerError' }
 
+  /api/v1/reconciliation/review/detail.json:
+    get:
+      operationId: reviewDetail
+      summary: 获取待核事件详情、候选原交易/订单与可用裁决动作
+      parameters:
+        - name: eventId
+          in: query
+          required: true
+          schema: { type: string, minLength: 1 }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewDetailReply' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '404': { $ref: '#/components/responses/NotFound' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
+  /api/v1/reconciliation/review/decide.json:
+    post:
+      operationId: decideReview
+      summary: 对存疑待核事件作出合并、独立入账、投资转账、暂挂或取消暂挂裁决
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: '#/components/schemas/ReviewDecision' }
+      responses:
+        '200':
+          description: 成功
+          content:
+            application/json:
+              schema: { $ref: '#/components/schemas/ReviewDecisionReply' }
+        '400': { $ref: '#/components/responses/BadRequest' }
+        '401': { $ref: '#/components/responses/Unauthorized' }
+        '403': { $ref: '#/components/responses/Forbidden' }
+        '409': { $ref: '#/components/responses/Conflict' }
+        '500': { $ref: '#/components/responses/ServerError' }
+
 components:
   securitySchemes:
     bearerAuth:
@@ -600,6 +642,127 @@ components:
           uniqueItems: true
       required: [requestId, commandId, eventIds]
       additionalProperties: false
+
+    ReviewDecision:
+      type: object
+      properties:
+        requestId: { type: string, minLength: 1 }
+        eventId: { type: string, minLength: 1 }
+        action:
+          type: string
+          enum: [merge, independent, transfer, hold, unhold]
+        candidateId: { type: string }
+        accountId: { type: string }
+        components:
+          type: array
+          items:
+            type: object
+            properties:
+              accountId: { type: string, minLength: 1 }
+              sourceAmount:
+                type: integer
+                minimum: -9007199254740991
+                maximum: 9007199254740991
+            required: [accountId, sourceAmount]
+            additionalProperties: false
+      required: [requestId, eventId, action]
+      additionalProperties: false
+
+    ReviewCandidate:
+      type: object
+      properties:
+        id: { type: string, minLength: 1 }
+        eventId: { type: string, minLength: 1 }
+        transactionId: { type: string }
+        kind: { type: string, enum: [refundOriginal, platformOrder] }
+        name: { type: string }
+        description: { type: string }
+        bookDay: { type: string }
+        amount: { type: integer }
+        componentAmount: { type: integer }
+        source: { type: string }
+        sourceLabel: { type: string }
+        accountId: { type: string }
+        accountName: { type: string }
+        posted: { type: boolean }
+        status: { type: string }
+        matchTags:
+          type: array
+          items: { type: string }
+      required: [id, eventId, kind, name, bookDay, amount, source, sourceLabel, accountId, accountName, posted]
+      additionalProperties: true
+
+    ReviewDetail:
+      type: object
+      properties:
+        event:
+          type: object
+          description: 待核事件字段，含 kind/reasonKey、来源、账户、金额、事件日期、批次、held 等。
+          additionalProperties: true
+        resolutionKind:
+          type: string
+          enum: [refund, investment, component, platformEvidence, generic]
+        actions:
+          type: array
+          items: { type: string, enum: [merge, independent, transfer, hold, unhold] }
+        batchSeq: { type: integer, minimum: 0 }
+        previewRev: { type: integer, minimum: 1 }
+        fileNames:
+          type: array
+          items: { type: string }
+        transactionType: { type: string }
+        externalId: { type: string }
+        currency: { type: string }
+        status: { type: string }
+        category: { type: string }
+        candidates:
+          type: array
+          items: { $ref: '#/components/schemas/ReviewCandidate' }
+        accountOptions:
+          type: array
+          items:
+            type: object
+            properties:
+              accountId: { type: string, minLength: 1 }
+              name: { type: string }
+              kind: { type: string }
+              suggested: { type: boolean }
+            required: [accountId, name, kind, suggested]
+            additionalProperties: true
+        components:
+          type: array
+          items:
+            type: object
+            properties:
+              accountId: { type: string, minLength: 1 }
+              categoryId: { type: string }
+              sourceAmount: { type: integer }
+              description: { type: string }
+            required: [accountId, sourceAmount]
+            additionalProperties: true
+      required: [event, resolutionKind, actions, batchSeq, previewRev, candidates, accountOptions, components]
+      additionalProperties: true
+
+    ReviewDetailReply:
+      type: object
+      properties:
+        success: { type: boolean, const: true }
+        result:
+          type: object
+          properties:
+            detail: { $ref: '#/components/schemas/ReviewDetail' }
+          required: [detail]
+          additionalProperties: true
+      required: [success, result]
+      additionalProperties: true
+
+    ReviewDecisionReply:
+      type: object
+      properties:
+        success: { type: boolean, const: true }
+        result: { type: boolean }
+      required: [success, result]
+      additionalProperties: true
 
     Item:
       type: object

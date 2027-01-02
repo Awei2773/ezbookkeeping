@@ -7,7 +7,9 @@ import { nextMonthOf, shiftPeriod } from '@/lib/reconciliationWorkspace.ts';
 import { isMockModeEnabled } from '@/lib/server_settings.ts';
 
 import type {
+    ReconciliationReviewDecideRequest,
     WorkspaceOpeningPreview,
+    WorkspaceReviewDetail,
     WorkspaceScreen,
     WorkspaceSnapshot,
     WorkspaceUndoPreview,
@@ -110,6 +112,8 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
     const month = ref<number>(3);
     // 工作台当前浏览期间（YYYY-MM）；空字符串表示使用服务端默认（当前自然月）。
     const period = ref<string>('');
+    // 服务端当前自然月；用于把选择器标签映射为“本月/上月/自定义月份”。
+    const naturalCurrentPeriod = ref<string>('');
     // 统计页时间区间（YYYY-MM）；非空 start+end 时按区间汇总，否则按浏览期间。
     const statsRangeMode = ref<boolean>(false);
     const statsStartPeriod = ref<string>('');
@@ -123,6 +127,14 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
     const eventMode = ref<boolean>(false);
     const accountIndex = ref<number>(0);
     const reviewTab = ref<number>(0);
+    const reviewFilter = ref<string>('all');
+    const reviewSearch = ref<string>('');
+    const reviewSource = ref<string>('');
+    const reviewAccount = ref<string>('');
+    const reviewDetail = ref<WorkspaceReviewDetail | null>(null);
+    const reviewDetailEventId = ref<string>('');
+    const reviewDetailLoading = ref<boolean>(false);
+    const reviewActionLoading = ref<boolean>(false);
     const statsTab = ref<number>(0);
     const investTab = ref<number>(0);
     const savedFilter = ref<unknown[] | null>(null);
@@ -238,6 +250,9 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
 
             const meta = metaReply.data.result;
             const overview = overviewReply.data.result;
+            if (!current) {
+                naturalCurrentPeriod.value = meta.period || `${meta.year}-${String(meta.month).padStart(2, '0')}`;
+            }
 
             snapshot.value = {
                 meta,
@@ -749,6 +764,66 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
         return runService(() => services.resolveReconciliationEvent({ eventId, action: fix ? 'fix' : 'keep' }));
     }
 
+    function setReviewFilter(key: string): void {
+        reviewFilter.value = key || 'all';
+    }
+
+    function openReviewDetail(eventId: string): Promise<void> {
+        reviewDetailEventId.value = eventId;
+        reviewDetailLoading.value = true;
+        return services.getReconciliationReviewDetail(eventId).then((reply) => {
+            if (!reply.data?.success || !reply.data.result) {
+                reviewDetail.value = null;
+                return;
+            }
+            reviewDetail.value = reply.data.result.detail;
+        }).catch(() => {
+            reviewDetail.value = null;
+        }).finally(() => {
+            if (reviewDetailEventId.value === eventId) {
+                reviewDetailLoading.value = false;
+            }
+        });
+    }
+
+    function closeReviewDetail(): void {
+        reviewDetailEventId.value = '';
+        reviewDetail.value = null;
+        reviewDetailLoading.value = false;
+    }
+
+    function decideReview(req: Omit<ReconciliationReviewDecideRequest, 'requestId' | 'eventId'> & { eventId?: string }): Promise<WorkspaceActionResult> {
+        const eventId = req.eventId || reviewDetailEventId.value || reviewDetail.value?.event.eventId || '';
+        if (!eventId) {
+            return Promise.resolve({ ok: false, error: '未选择事件' });
+        }
+        const detailEventId = reviewDetailEventId.value;
+        const action = req.action;
+        reviewActionLoading.value = true;
+        return runService(() => services.decideReconciliationReviewEvent({
+            requestId: requestId(),
+            eventId,
+            action,
+            candidateId: req.candidateId,
+            accountId: req.accountId,
+            components: req.components,
+        })).then(async (result) => {
+            reviewActionLoading.value = false;
+            if (!result.ok) {
+                return result;
+            }
+            if ((action === 'hold' || action === 'unhold') && detailEventId && reviewDetailEventId.value === detailEventId) {
+                await openReviewDetail(detailEventId);
+            } else if (action !== 'hold' && action !== 'unhold' && reviewDetailEventId.value === detailEventId) {
+                closeReviewDetail();
+            }
+            return result;
+        }).catch((error) => {
+            reviewActionLoading.value = false;
+            return { ok: false, error: errorText(error) };
+        });
+    }
+
     function editCategory(ids: string[], category: string, ruleMerchant?: string): Promise<WorkspaceActionResult> {
         return runService(() => services.editReconciliationTransactionCategory({
             transactionIds: ids,
@@ -889,9 +964,11 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
 
     return {
         snapshot, loading, errorMessage,
-        screen, month, period, statsRangeMode, statsStartPeriod, statsEndPeriod,
+        screen, month, period, naturalCurrentPeriod, statsRangeMode, statsStartPeriod, statsEndPeriod,
         filterAccount, channelFilter, verifyFilter, sourceFilter, categoryFilter, batchFilter, eventMode,
-        accountIndex, reviewTab, statsTab, investTab, savedFilter,
+        accountIndex, reviewTab, reviewFilter, reviewSearch, reviewSource, reviewAccount,
+        reviewDetail, reviewDetailEventId, reviewDetailLoading, reviewActionLoading,
+        statsTab, investTab, savedFilter,
         importFiles, importBatchId, importPreviewRev, importPreview, importSelectedEventIds,
         importLoading, importError, importCommand, recoveredCommands, importAccountIds, importFileAccounts, importFileRanges, page, pageSize,
         meta, view, state, currentAccount, currentStatement,
@@ -900,7 +977,7 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
         getImportFileRange, setImportFileRange,
         setImportFileAccount, analyzeImport, confirmImportAccounts,
         toggleImportEvent, selectAllImportEvents, clearImportSelection, commitImport, clearImportFlow,
-        resume, retryAll, resolveConflict, editCategory,
+        resume, retryAll, resolveConflict, setReviewFilter, openReviewDetail, closeReviewDetail, decideReview, editCategory,
         setAnchor, previewOpening, confirmOpening, applyBase,
         loadUndoPreview, undoBatch, reopenBatch,
         storeValues, changePlan, addPlan, setPlanNote, assign, setAlloc,

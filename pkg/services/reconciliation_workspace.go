@@ -977,6 +977,54 @@ func (s *ReconciliationService) GetWorkspaceStatements(c core.Context, uid int64
 	return result, nil
 }
 
+func (d *workspaceData) uncategorizedRows() []*models.ReconciliationWorkspaceReviewUncategorized {
+	result := make([]*models.ReconciliationWorkspaceReviewUncategorized, 0)
+	for index := len(d.transactions) - 1; index >= 0; index-- {
+		transaction := d.transactions[index]
+		if transaction == nil {
+			continue
+		}
+		if transaction.Type == models.TRANSACTION_DB_TYPE_TRANSFER_OUT || transaction.Type == models.TRANSACTION_DB_TYPE_TRANSFER_IN {
+			continue
+		}
+		categoryName := d.categoryNames[transaction.CategoryId]
+		if categoryName != "" && categoryName != "待分类" {
+			continue
+		}
+		accountIndex, exists := d.accountIndex[transaction.AccountId]
+		if !exists {
+			continue
+		}
+		amount, ok := signedTransactionAmount(transaction)
+		if !ok {
+			continue
+		}
+		offset := int(transaction.TimezoneUtcOffset)
+		if offset == 0 {
+			offset = reconciliationTimezoneOffset
+		}
+		localTime := time.Unix(transaction.TransactionTime/1000, 0).In(time.FixedZone("local", offset*60))
+		source := "手工记录"
+		if posting := d.postingByTx[transaction.TransactionId]; posting != nil {
+			_, source = postingSourceLabels(posting)
+			if posting.Group == "merge" {
+				source += " · 补证"
+			}
+		}
+		result = append(result, &models.ReconciliationWorkspaceReviewUncategorized{
+			Id:          strconv.FormatInt(transaction.TransactionId, 10),
+			Date:        localTime.Day(),
+			DateText:    localTime.Format("2006-01-02"),
+			Title:       transaction.Comment,
+			AccountName: d.accounts[accountIndex].Name,
+			Amount:      amount,
+			Category:    "待分类",
+			Source:      source,
+		})
+	}
+	return result
+}
+
 func (s *ReconciliationService) buildReviewView(data *workspaceData) *models.ReconciliationWorkspaceReviewView {
 	view := &models.ReconciliationWorkspaceReviewView{
 		Conflict: &models.ReconciliationWorkspaceReviewConflict{
@@ -1002,31 +1050,19 @@ func (s *ReconciliationService) buildReviewView(data *workspaceData) *models.Rec
 			break
 		}
 	}
+	accountNames := make(map[int64]string, len(data.accounts))
+	for _, account := range data.accounts {
+		if account != nil {
+			accountNames[account.AccountId] = account.Name
+		}
+	}
 	for _, item := range data.reviewItems {
 		if item == nil || !item.Pending || item.Kind == "conflict" {
 			continue
 		}
-		view.Todo = append(view.Todo, &models.ReconciliationWorkspaceReviewTodo{
-			Index:     item.EventIndex,
-			EventId:   item.EventId,
-			Name:      item.Name,
-			DependsOn: -1,
-			CanResume: item.Kind == "deferred" || data.reopened[item.EventId],
-		})
+		view.Todo = append(view.Todo, reviewTodoFromItem(item, accountNames[item.AccountId], int(data.batchSeq[item.BatchId]), data.reopened[item.EventId]))
 	}
-	for _, row := range data.rows {
-		if row.Category == "待分类" && row.Kind != "转账" {
-			view.Uncategorized = append(view.Uncategorized, &models.ReconciliationWorkspaceReviewUncategorized{
-				Id:          row.Id,
-				Date:        row.Date,
-				Title:       row.Title,
-				AccountName: row.AccountName,
-				Amount:      row.Amount,
-				Category:    row.Category,
-				Source:      row.Source,
-			})
-		}
-	}
+	view.Uncategorized = data.uncategorizedRows()
 	return view
 }
 
@@ -1102,11 +1138,7 @@ func (s *ReconciliationService) GetWorkspaceOverview(c core.Context, uid int64, 
 			todoCount++
 		}
 	}
-	for _, row := range data.rows {
-		if row.Category == "待分类" && row.Kind != "转账" {
-			todoCount++
-		}
-	}
+	todoCount += len(data.uncategorizedRows())
 	return &models.ReconciliationWorkspaceOverviewResult{
 		Home: &models.ReconciliationWorkspaceHomeView{
 			Assets:    s.buildAssetsView(data),
@@ -1842,6 +1874,12 @@ func (s *ReconciliationService) ResolveEvent(c core.Context, uid int64, req *mod
 	}
 	if !has {
 		return false, errs.ErrReconciliationEventNotFound
+	}
+	if (action == "fix" || action == "keep") && item.Kind != "conflict" {
+		// A question event must be resolved explicitly through the review
+		// decision endpoint. Legacy fix/keep must never silently clear a
+		// pending question without posting or recording a real decision.
+		return false, errs.ErrReconciliationConflict
 	}
 	if action == "resume" || action == "retry" {
 		if item.Kind == "deferred" {

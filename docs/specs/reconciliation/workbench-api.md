@@ -8,7 +8,7 @@
 - 导入由“创建批次 → 上传任意本地文件 → 分析 → 预览 → 提交 → 进度/重试”组成。上传使用 `multipart/form-data`，文件内容不进入 JSON。
 - 所有写操作由服务端决定结果；客户端提交选择后只根据服务端回读刷新，不能自行推导账本。
 - 读模型按页面拆分，但都返回同一账本的服务端计算结果。后续接 Go 时只需实现同一批接口，前端不需要区分 mock 与真实模式。
-- 工作台当前期间（`period`）只是查看月份，不决定导入范围。导入不再要求提前选择月份；文件解析出的流水范围在预览中展示，操作者可逐文件修改，确认入账时随 `fileRanges` 提交。
+- 工作台当前期间（`period`）只是查看月份，不决定导入范围。导入不再要求提前选择月份；文件解析出的流水范围在预览中展示，操作者可逐文件修改，确认入账时随 `fileRanges` 提交。待核中心不再显示顶部的查看月份，未入账事件与金额差异按事件自身日期展示；仅“已入账，待分类”页签使用自己的月份筛选。
 - 工作台只读接口支持 `?period=YYYY-MM` 查看任意历史月份，不传时使用服务端当前自然月；非法期间返回 400。`/stats.json` 还支持 `?start_period=YYYY-MM&end_period=YYYY-MM` 汇总闭区间（只传一端时等同于当月），或 `?period=YYYY-MM` 查看单月；`start_period` 晚于 `end_period` 返回 400。
 - 错误响应的 HTTP 状态和 `errorCode` 沿用项目约定：400 输入错误、404 资源不可见、409 版本/请求号冲突、500 服务异常。
 
@@ -53,8 +53,12 @@ mock 服务的 `server_settings.js` 额外返回 `m:1`。前端仅在检测到 `
 | 方法 | 路径 | 请求 | 结果/影响 |
 |---|---|---|---|
 | POST | `/events/resolve.json` | `{ eventId?, eventIndex?, action }`，`action` 为 `fix`、`keep`、`resume`、`retry` | 金额差异裁决、待入账事件确认/重试 |
+| GET | `/review/detail.json?eventId=` | — | 待核事件详情：事件字段、来源与账户、账单文件、候选原交易/平台订单、投资账户选项、出资分项与可用动作 |
+| POST | `/review/decide.json` | `{ requestId, eventId, action, candidateId?, accountId?, components? }`；`action` 为 `merge`、`independent`、`transfer`、`hold`、`unhold` | 存疑事件裁决：合并到候选、独立入账、投资转账入账、暂挂/取消暂挂；服务端重新校验候选、账户和分量后写入账本 |
 | POST | `/review/retry.json` | `{}` | 重试全部失败事件 |
 | POST | `/transactions/category.json` | `{ transactionIds, category, saveRule?, ruleMerchant? }` | 更新分类；`saveRule` 时新增商户规则 |
+
+待核列表中的 `todo[]` 包含 `kind`（`question`/`deferred`/`reopened`）、`reasonKey`、来源与账户、金额、事件日期、批次、`held` 等字段。存疑事件未裁决前不会写入原生交易；`hold` 只把事件标记为已暂挂并保留在待核队列，`unhold` 可恢复。`/events/resolve.json` 的 `fix/keep` 仅适用于金额差异，不能再用于静默清除存疑事件。
 
 ## 5. 对账单与期初
 

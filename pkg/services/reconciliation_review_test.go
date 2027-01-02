@@ -164,6 +164,55 @@ func TestReconciliationQuestionResumeIsRejectedWithoutPosting(t *testing.T) {
 	assert.Equal(t, int64(2), countTransactions(t, env.uid))
 }
 
+func TestReconciliationReviewUncategorizedSpansAllPeriods(t *testing.T) {
+	env := setupRecTest(t)
+	now := time.Now().Unix()
+	session := datastore.Container.UserDataStore.Choose(env.uid).NewSession(env.ctx)
+
+	_, err := session.Insert(&models.TransactionCategory{
+		CategoryId: 308, Uid: env.uid, Type: models.CATEGORY_TYPE_EXPENSE, ParentCategoryId: 0,
+		Name: "待分类", Icon: 1, Color: "123456", CreatedUnixTime: now, UpdatedUnixTime: now,
+	})
+	require.NoError(t, err)
+
+	transactions := []*models.Transaction{
+		{
+			TransactionId: 9101, Uid: env.uid, Type: models.TRANSACTION_DB_TYPE_EXPENSE, CategoryId: 308,
+			AccountId: 11, TransactionTime: utils.GetMinTransactionTimeFromUnixTime(rc.DateAtNoonUnix("2026-11-18")),
+			TimezoneUtcOffset: 480, Amount: 1800, Comment: "便利店 购物", CreatedUnixTime: now, UpdatedUnixTime: now,
+		},
+		{
+			TransactionId: 9102, Uid: env.uid, Type: models.TRANSACTION_DB_TYPE_EXPENSE, CategoryId: 308,
+			AccountId: 11, TransactionTime: utils.GetMinTransactionTimeFromUnixTime(rc.DateAtNoonUnix("2026-12-21")),
+			TimezoneUtcOffset: 480, Amount: 2600, Comment: "咖啡店 消费", CreatedUnixTime: now, UpdatedUnixTime: now,
+		},
+		{
+			TransactionId: 9103, Uid: env.uid, Type: models.TRANSACTION_DB_TYPE_EXPENSE, CategoryId: 301,
+			AccountId: 11, TransactionTime: utils.GetMinTransactionTimeFromUnixTime(rc.DateAtNoonUnix("2026-12-22")),
+			TimezoneUtcOffset: 480, Amount: 1200, Comment: "已分类交易", CreatedUnixTime: now, UpdatedUnixTime: now,
+		},
+	}
+	for _, transaction := range transactions {
+		_, err = session.Insert(transaction)
+		require.NoError(t, err)
+	}
+
+	review, err := Reconciliations.GetWorkspaceReview(env.ctx, env.uid, "2026-12")
+	require.NoError(t, err)
+	require.Len(t, review.Uncategorized, 2)
+	assert.Equal(t, "咖啡店 消费", review.Uncategorized[0].Title)
+	assert.Equal(t, "便利店 购物", review.Uncategorized[1].Title)
+
+	payload, err := json.Marshal(review)
+	require.NoError(t, err)
+	assert.Contains(t, string(payload), `"dateText":"2026-12-21"`)
+	assert.Contains(t, string(payload), `"dateText":"2026-11-18"`)
+
+	overview, err := Reconciliations.GetWorkspaceOverview(env.ctx, env.uid, "2026-12")
+	require.NoError(t, err)
+	assert.Equal(t, 2, overview.Home.TodoCount)
+}
+
 func TestReconciliationRefundProjectsAsNegativeExpense(t *testing.T) {
 	env := setupRecTest(t)
 	batch, err := Reconciliations.CreateBatch(env.ctx, env.uid)

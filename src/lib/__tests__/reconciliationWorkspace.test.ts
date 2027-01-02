@@ -11,6 +11,7 @@ import {
     formatSigned,
     nextMonthOf,
     prevMonthOf,
+    resolvePeriodPreset,
     shiftPeriod,
 } from '@/lib/reconciliationWorkspace.ts';
 import type { WorkspaceRow } from '@/models/reconciliationWorkspace.ts';
@@ -90,6 +91,13 @@ describe('period helpers', () => {
         expect(shiftPeriod('2026-03', 0)).toBe('2026-03');
         expect(shiftPeriod('', 1)).toBe('');
         expect(shiftPeriod('invalid', -1)).toBe('invalid');
+    });
+
+    it('should classify this month, last month and custom month presets', () => {
+        expect(resolvePeriodPreset('2027-01', '2027-01')).toBe('this-month');
+        expect(resolvePeriodPreset('2026-12', '2027-01')).toBe('last-month');
+        expect(resolvePeriodPreset('2026-11', '2027-01')).toBe('custom');
+        expect(resolvePeriodPreset('', '2027-01')).toBe('custom');
     });
 });
 

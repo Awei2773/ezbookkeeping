@@ -14,7 +14,12 @@
             </li>
         </template>
         <template #content>
-            <div class="reconciliation-workspace pa-4">
+            <div class="reconciliation-workspace"
+                 :class="{
+                     'reconciliation-workspace--review': store.screen === 'review',
+                     'reconciliation-workspace--review-pending': store.screen === 'review' && store.reviewTab === 1,
+                     'pa-4': store.screen !== 'review'
+                 }">
                 <v-alert v-if="store.errorMessage" type="error" variant="tonal" density="compact" closable class="mb-3"
                          @click:close="store.errorMessage = ''">
                     {{ store.errorMessage }}
@@ -140,7 +145,7 @@ const reviewBadge = computed<number>(() => store.view?.home.todoCount ?? 0);
 
 const currentPeriodValue = computed<string>(() => store.meta?.period ?? '');
 const showPeriodBar = computed<boolean>(() => !!store.snapshot && !!store.meta
-    && !['import', 'preview', 'entry', 'result'].includes(store.screen));
+    && !['import', 'preview', 'entry', 'result', 'review', 'statement', 'coverage'].includes(store.screen));
 
 function onPeriodChange(event: Event): void {
     const input = event.target as HTMLInputElement;
@@ -275,6 +280,20 @@ onBeforeUnmount(() => {
 .reconciliation-workspace {
     max-width: 1280px;
     margin: 0 auto;
+}
+
+.reconciliation-workspace.reconciliation-workspace--review {
+    max-width: none;
+    margin: 0;
+    padding: 22px 32px 18px;
+}
+
+.reconciliation-workspace.reconciliation-workspace--review-pending {
+    height: calc(100vh - var(--ebk-navbar-height) - var(--ebk-page-gutter) - var(--ebk-page-gutter) - 1px);
+    overflow: hidden;
+    display: flex;
+    flex-direction: column;
+    box-sizing: border-box;
 }
 
 .reconciliation-workspace .recon-title {
