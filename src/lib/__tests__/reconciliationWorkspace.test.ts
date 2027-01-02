@@ -1,20 +1,18 @@
 import { describe, expect, it } from 'vitest';
 
 import {
-    categoryEditTargetIds,
-    computeGaps,
+    buildNativeTransactionListRoute,
     daysInMonth,
-    filterWorkspaceRows,
+    evidenceSourceLabelKey,
     formatDaySlash,
     formatGapText,
     formatMoney,
     formatSigned,
     nextMonthOf,
-    prevMonthOf,
+    nativeRouteForRemovedScreen,
     resolvePeriodPreset,
     shiftPeriod,
 } from '@/lib/reconciliationWorkspace.ts';
-import type { WorkspaceRow } from '@/models/reconciliationWorkspace.ts';
 
 describe('formatMoney and formatSigned', () => {
     it('should format cents with sign preserved', () => {
@@ -24,36 +22,6 @@ describe('formatMoney and formatSigned', () => {
         expect(formatSigned(-1600)).toBe('-¥16.00');
         expect(formatSigned(2000)).toBe('+¥20.00');
         expect(formatSigned(0)).toBe('¥0.00');
-    });
-});
-
-describe('computeGaps', () => {
-    const files = [
-        { accountIndex: 0, startDay: 1, endDay: 10 },
-        { accountIndex: 0, startDay: 21, endDay: 31 },
-        { accountIndex: 0, startDay: 11, endDay: 20 },
-        { accountIndex: 1, startDay: 1, endDay: 31 },
-    ];
-
-    it('should report middle gap when only first/last ten days imported', () => {
-        expect(computeGaps(files, [0, 1, 3], 0)).toEqual([[11, 20]]);
-    });
-
-    it('should report leading gap when only late month imported', () => {
-        expect(computeGaps(files, [1], 0)).toEqual([[1, 20]]);
-    });
-
-    it('should report full month gap when no file imported', () => {
-        expect(computeGaps(files, [], 0)).toEqual([[1, 31]]);
-    });
-
-    it('should report no gap when all segments imported', () => {
-        expect(computeGaps(files, [0, 1, 2], 0)).toEqual([]);
-    });
-
-    it('should only consider the requested account', () => {
-        expect(computeGaps(files, [3], 0)).toEqual([[1, 31]]);
-        expect(computeGaps(files, [0, 1, 2], 1)).toEqual([[1, 31]]);
     });
 });
 
@@ -78,11 +46,6 @@ describe('period helpers', () => {
         expect(nextMonthOf(2026, 3)).toEqual({ year: 2026, month: 4 });
     });
 
-    it('should roll over to the previous year before January', () => {
-        expect(prevMonthOf(2026, 1)).toEqual({ year: 2025, month: 12 });
-        expect(prevMonthOf(2026, 3)).toEqual({ year: 2026, month: 2 });
-    });
-
     it('should shift YYYY-MM periods by months across year boundaries', () => {
         expect(shiftPeriod('2026-10', 1)).toBe('2026-11');
         expect(shiftPeriod('2026-12', 1)).toBe('2027-01');
@@ -101,56 +64,40 @@ describe('period helpers', () => {
     });
 });
 
-describe('categoryEditTargetIds', () => {
-    it('should sync both combo components and the refund', () => {
-        expect(categoryEditTargetIds('c')).toEqual(['c', 'w', 'r']);
-        expect(categoryEditTargetIds('w')).toEqual(['c', 'w', 'r']);
+describe('workspace navigation helpers', () => {
+    it('should redirect removed workspace screens to native pages', () => {
+        expect(nativeRouteForRemovedScreen('home')).toBe('/');
+        expect(nativeRouteForRemovedScreen('transactions')).toBe('/transaction/list');
+        expect(nativeRouteForRemovedScreen('accounts')).toBe('/account/list');
+        expect(nativeRouteForRemovedScreen('stats')).toBe('/statistics/transaction');
+        expect(nativeRouteForRemovedScreen('review')).toBeNull();
+        expect(nativeRouteForRemovedScreen('import')).toBeNull();
     });
 
-    it('should sync credit card expense and refund', () => {
-        expect(categoryEditTargetIds('k')).toEqual(['k', 'u']);
+    it('should build a native transaction list route with account and CST month range', () => {
+        expect(buildNativeTransactionListRoute('11', '2026-12')).toEqual({
+            path: '/transaction/list',
+            query: {
+                dateType: '255',
+                accountIds: '11',
+                minTime: '1796054400',
+                maxTime: '1798732799',
+            },
+        });
+        expect(buildNativeTransactionListRoute('11', '')).toEqual({
+            path: '/transaction/list',
+            query: {
+                dateType: '255',
+                accountIds: '11',
+            },
+        });
     });
 
-    it('should only change the row itself for other ids', () => {
-        expect(categoryEditTargetIds('l')).toEqual(['l']);
-        expect(categoryEditTargetIds('b')).toEqual(['b']);
-    });
-});
-
-describe('filterWorkspaceRows', () => {
-    const row = (id: string, accountIndex: number, channel: WorkspaceRow['channel'], verify: WorkspaceRow['verify'], source: string, category: string, sourceBatch = '手记'): WorkspaceRow => ({
-        id, date: 1, title: id, accountIndex, accountName: 'acc' + accountIndex, amount: -1000,
-        category, source, description: '', kind: '支出', channel, verify, sourceBatch,
-        batchSeq: null, categoryEdited: false, editableCategory: false, eventId: -1,
-    });
-
-    const rows = [
-        row('c', 0, 'wechat', 'voucher', '招行 + 微信', '日用'),
-        row('w', 1, 'wechat', 'voucher', '微信 · 组合支付', '日用'),
-        row('f', 0, 'bank', 'voucher', '招行 · 基金申购', '投资'),
-        row('b', 2, 'manual', 'manual', '手工记录', '学习'),
-    ];
-
-    const base = { accountIndex: -1, channel: '', verify: '', source: '', category: '', batch: '', eventMode: false };
-
-    it('should merge combo payment components into one event row in event mode', () => {
-        const merged = filterWorkspaceRows(rows, { ...base, eventMode: true });
-        const both = merged.find((r) => r.id === 'both');
-        expect(both).toBeTruthy();
-        expect(both?.amount).toBe(-7500);
-        expect(merged.some((r) => r.id === 'w')).toBe(false);
-    });
-
-    it('should filter by channel, verify, source, category and batch', () => {
-        expect(filterWorkspaceRows(rows, { ...base, channel: 'manual' }).map((r) => r.id)).toEqual(['b']);
-        expect(filterWorkspaceRows(rows, { ...base, verify: 'manual' }).map((r) => r.id)).toEqual(['b']);
-        expect(filterWorkspaceRows(rows, { ...base, source: '招行' }).map((r) => r.id)).toEqual(['c', 'f']);
-        expect(filterWorkspaceRows(rows, { ...base, category: '投资' }).map((r) => r.id)).toEqual(['f']);
-        expect(filterWorkspaceRows(rows, { ...base, batch: '手记' }).map((r) => r.id)).toEqual(['c', 'w', 'f', 'b']);
-    });
-
-    it('should treat account 3 as including the fund transfer row on account 0', () => {
-        expect(filterWorkspaceRows(rows, { ...base, accountIndex: 3 }).map((r) => r.id)).toEqual(['f']);
-        expect(filterWorkspaceRows(rows, { ...base, accountIndex: 1 }).map((r) => r.id)).toEqual(['w']);
+    it('should map evidence source kinds to translation keys', () => {
+        expect(evidenceSourceLabelKey('savings')).toBe('Savings Card Statement');
+        expect(evidenceSourceLabelKey('card')).toBe('Credit Card Statement');
+        expect(evidenceSourceLabelKey('wechat')).toBe('WeChat Pay Statement');
+        expect(evidenceSourceLabelKey('alipay')).toBe('Alipay Statement');
+        expect(evidenceSourceLabelKey('unknown')).toBe('Reconciliation Import');
     });
 });

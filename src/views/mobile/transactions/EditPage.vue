@@ -441,6 +441,47 @@
             ></f7-list-input>
         </f7-list>
 
+        <f7-card v-if="mode === TransactionEditPageMode.View && reconciliationEvidence.length > 0">
+            <f7-card-header>{{ tt('Multi-source Evidence') }}</f7-card-header>
+            <f7-card-content>
+                <div v-for="e in reconciliationEvidence" :key="e.eventId + '|' + e.batchId" class="margin-bottom-half">
+                    <div class="transaction-evidence-title">{{ e.name }}</div>
+                    <div class="transaction-evidence-row">
+                        <span>{{ tt('Source Type') }}</span>
+                        <span>{{ tt(evidenceSourceLabelKey(e.sourceKind)) }}</span>
+                    </div>
+                    <div class="transaction-evidence-row">
+                        <span>{{ tt('Source Account') }}</span>
+                        <span>{{ e.accountName }}</span>
+                    </div>
+                    <div class="transaction-evidence-row">
+                        <span>{{ tt('Source Batch') }}</span>
+                        <span>#{{ e.batchSeq }}</span>
+                    </div>
+                    <div class="transaction-evidence-row" v-if="e.fileNames.length > 0">
+                        <span>{{ tt('Source Files') }}</span>
+                        <span>{{ e.fileNames.join('、') }}</span>
+                    </div>
+                    <div class="transaction-evidence-row">
+                        <span>{{ tt('Verification Status') }}</span>
+                        <span>{{ tt('Voucher Linked') }}</span>
+                    </div>
+                    <div class="transaction-evidence-row" v-if="e.externalId">
+                        <span>{{ tt('External Reference') }}</span>
+                        <span>{{ e.externalId }}</span>
+                    </div>
+                    <div class="transaction-evidence-row" v-if="e.relatedTransactionIds.length > 1">
+                        <span>{{ tt('Related Transactions') }}</span>
+                        <span>{{ e.relatedTransactionIds.length }}</span>
+                    </div>
+                    <div class="transaction-evidence-row">
+                        <span>{{ tt('Reconciliation Group') }}</span>
+                        <span>{{ evidenceGroupLabel(e.group) }}</span>
+                    </div>
+                </div>
+            </f7-card-content>
+        </f7-card>
+
         <f7-actions close-by-outside-click close-on-escape :opened="showGeoLocationActionSheet" @actions:closed="showGeoLocationActionSheet = false">
             <f7-actions-group>
                 <f7-actions-button v-if="mode !== TransactionEditPageMode.View" @click="updateGeoLocation(true)">{{ tt('Update Geographic Location') }}</f7-actions-button>
@@ -576,6 +617,10 @@ import {
 } from '@/lib/server_settings.ts';
 import { compressJpgImageByQuality } from '@/lib/ui/common.ts';
 import logger from '@/lib/logger.ts';
+import services from '@/lib/services.ts';
+import { evidenceSourceLabelKey } from '@/lib/reconciliationWorkspace.ts';
+
+import type { WorkspaceTransactionEvidence } from '@/models/reconciliationWorkspace.ts';
 
 const props = defineProps<{
     f7route: Router.Route;
@@ -671,6 +716,7 @@ const pictureInput = useTemplateRef<HTMLInputElement>('pictureInput');
 const loadingError = ref<unknown | null>(null);
 const removingPictureId = ref<string | null>(null);
 const pastedText = ref<string>('');
+const reconciliationEvidence = ref<WorkspaceTransactionEvidence[]>([]);
 const transactionDateTimeSheetMode = ref<string>('time');
 const showTimeInDefaultTimezone = ref<boolean>(false);
 const showQuickSavePopover = ref<boolean>(false);
@@ -960,6 +1006,9 @@ function init(): void {
             }
 
             promises.push(transactionsStore.getTransaction({ transactionId: query['id'], withPictures: mode.value !== TransactionEditPageMode.Add }));
+            if (mode.value === TransactionEditPageMode.View) {
+                loadReconciliationEvidence(query['id']);
+            }
         }
     } else if (pageTypeAndMode.type === TransactionEditPageType.Template) {
         const template = TransactionTemplate.createNewTransactionTemplate(transaction.value);
@@ -1201,6 +1250,30 @@ function save(afterAction: AfterSaveAction): void {
                 showToast(error.message || error);
             }
         });
+    }
+}
+
+function loadReconciliationEvidence(transactionId: string): void {
+    reconciliationEvidence.value = [];
+    services.getReconciliationTransactionEvidence(transactionId).then((reply) => {
+        reconciliationEvidence.value = reply.data?.success && reply.data.result ? reply.data.result.evidence : [];
+    }).catch(() => {
+        reconciliationEvidence.value = [];
+    });
+}
+
+function evidenceGroupLabel(group: string): string {
+    switch (group) {
+        case 'new':
+            return tt('New');
+        case 'merge':
+            return tt('Evidence Added');
+        case 'question':
+            return tt('Pending Review');
+        case 'ignore':
+            return tt('Ignored');
+        default:
+            return group;
     }
 }
 
@@ -1592,5 +1665,25 @@ init();
     height: calc(var(--ebk-transaction-picture-size) - 4px);
     border: 2px dashed #ccc;
     border-radius: 8px;
+}
+
+.transaction-evidence-title {
+    font-size: 14px;
+    font-weight: 600;
+    margin-bottom: 4px;
+}
+
+.transaction-evidence-row {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    gap: 12px;
+    padding: 4px 0;
+    font-size: 13px;
+    text-align: left;
+}
+
+.transaction-evidence-row > span:last-child {
+    text-align: right;
 }
 </style>

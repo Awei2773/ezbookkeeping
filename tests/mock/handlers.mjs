@@ -4,6 +4,7 @@ import { http, HttpResponse } from 'msw';
 import { accounts, categoriesByType, tags } from './scenario.mjs';
 import {
     getWorkspaceSnapshot,
+    getTransactionEvidence,
     createReconciliationBatch,
     uploadReconciliationFile,
     analyzeReconciliationBatch,
@@ -226,6 +227,10 @@ export const handlers = [
         return ok({ home: snap.view.home, pending: snap.view.pending });
     }),
     http.get('/api/v1/reconciliation/rows.json', () => ok({ rows: getWorkspaceSnapshot().view.rows })),
+    http.get('/api/v1/reconciliation/transactions/evidence.json', ({ request }) => {
+        const transactionId = new URL(request.url).searchParams.get('transaction_id') || '';
+        return ok(getTransactionEvidence(transactionId));
+    }),
     http.get('/api/v1/reconciliation/coverage.json', () => ok({ coverage: getWorkspaceSnapshot().view.coverage })),
     http.get('/api/v1/reconciliation/review.json', () => ok({ review: getWorkspaceSnapshot().view.review })),
     http.get('/api/v1/reconciliation/accounts.json', () => ok({ accounts: getWorkspaceSnapshot().view.accounts })),

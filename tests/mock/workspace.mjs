@@ -1613,3 +1613,36 @@ export function getNativeAmounts(startTime, endTime) {
 export function getWorkspaceSnapshot() {
     return buildSnapshot();
 }
+
+export function getTransactionEvidence(transactionId) {
+    const snap = getWorkspaceSnapshot();
+    const row = snap.view.rows.find((item) => String(ROW_NATIVE_ID[item.id] || '') === String(transactionId));
+    if (!row || row.verify === 'manual' || row.eventId < 0) {
+        return { evidence: [] };
+    }
+    const batch = snap.view.batches.find((item) => item.seq === row.batchSeq);
+    const related = (eventIdsBy[row.eventId] || [])
+        .map((id) => ROW_NATIVE_ID[id])
+        .filter(Boolean)
+        .map(String);
+    return {
+        evidence: [{
+            transactionId: String(transactionId),
+            eventId: eventIdOf(row.eventId),
+            group: row.source.includes('补证') ? 'merge' : 'new',
+            sourceKind: EVENT_SOURCES[row.eventId] || 'savings',
+            channel: row.channel,
+            verify: row.verify,
+            accountId: accounts[row.accountIndex].id,
+            accountName: row.accountName,
+            batchId: batch ? `batch-${batch.seq}` : '',
+            batchSeq: batch ? batch.seq : 0,
+            fileNames: batch ? batch.fileNames : [],
+            externalId: '',
+            relatedExternalId: '',
+            name: row.title,
+            amount: row.amount,
+            relatedTransactionIds: related,
+        }],
+    };
+}

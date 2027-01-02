@@ -236,6 +236,20 @@ func (a *ReconciliationApi) RowsHandler(c *core.WebContext) (any, *errs.Error) {
 	return core.O{"rows": rows}, nil
 }
 
+// TransactionEvidenceHandler returns read-only multi-source evidence linked to
+// one native transaction.
+func (a *ReconciliationApi) TransactionEvidenceHandler(c *core.WebContext) (any, *errs.Error) {
+	var query models.ReconciliationTransactionEvidenceQuery
+	if err := c.ShouldBindQuery(&query); err != nil {
+		return nil, errs.NewIncompleteOrIncorrectSubmissionError(err)
+	}
+	result, err := a.service.GetTransactionEvidence(c, c.GetCurrentUid(), query.TransactionId)
+	if err != nil {
+		return nil, reconciliationError(err)
+	}
+	return result, nil
+}
+
 // CoverageHandler returns account coverage.
 func (a *ReconciliationApi) CoverageHandler(c *core.WebContext) (any, *errs.Error) {
 	var query models.ReconciliationWorkspacePeriodQuery

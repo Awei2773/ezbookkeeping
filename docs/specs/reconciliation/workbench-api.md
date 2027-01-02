@@ -17,18 +17,21 @@
 | 路径 | 结果 | 用途 |
 |---|---|---|
 | `GET /meta.json` | `{ period, year, month, accounts, products }` | 工作台元数据、账户列表 |
-| `GET /overview.json` | `{ home: { assets, todoCount }, pending }` | 概览/资产汇总、待办数 |
-| `GET /rows.json` | `{ rows }` | P4 交易明细（含来源、批次、渠道、核对状态） |
+| `GET /overview.json` | `{ home: { assets, todoCount }, pending }` | 保留兼容；工作台不再提供账本概览页面 |
+| `GET /rows.json` | `{ rows }` | 投资页所需交易行（含来源、批次、渠道、核对状态） |
+| `GET /transactions/evidence.json?transaction_id=` | `{ evidence }` | 原生交易详情展示关联的多源批次、来源、核对状态和关联交易 |
 | `GET /coverage.json` | `{ coverage }` | P7 账户×日期覆盖与缺口 |
 | `GET /review.json` | `{ review: { conflict, todo, uncategorized } }` | P3 待核中心 |
-| `GET /accounts.json` | `{ accounts }` | 账户卡片、期末凭证、当前值、状态 |
+| `GET /accounts.json` | `{ accounts }` | 投资页所需账户数据；工作台不再提供账户列表页面 |
 | `GET /statements.json` | `{ statement }` | P5/P6 对账单、期初推算、历史 |
-| `GET /stats.json` | `{ stats }` | P7 统计 |
+| `GET /stats.json` | `{ stats }` | 保留兼容；工作台不再提供统计分析页面 |
 | `GET /batches.json` | `{ batches }` | P10 批次历史、保护项 |
 | `GET /invest.json` | `{ invest }` | P9 投资、估值、定投、分配 |
-| `GET /settings.json` | `{ settings }` | P8 账户绑定、规则、建议开关 |
+| `GET /settings.json` | `{ settings }` | P8 导入配置：来源到账户映射；规则和业务配置后续提供 |
 
 读接口无副作用；操作后客户端重新读取相应页面所需模型。
+
+工作台导航只保留多源导入、待核、对账、导入批次、导入配置和投资。账本概览、交易、账户、统计统一使用原生页面；从工作台进入原生交易列表时可按账户和期间带入筛选条件。
 
 ## 3. 导入与提交
 

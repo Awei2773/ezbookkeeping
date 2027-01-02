@@ -281,7 +281,8 @@ func (s *ReconciliationService) loadWorkspaceRange(c core.Context, uid int64, st
 		sourceBatch := "手记"
 		var batchSeq *int
 		if posting != nil {
-			channel, source = postingSourceLabels(posting)
+			channel = sourceKindChannel(posting.SourceKind)
+			source = account.Name
 			if posting.Group == "merge" {
 				source += " · 补证"
 			}
@@ -377,19 +378,36 @@ func signedTransactionAmount(transaction *models.Transaction) (int64, bool) {
 	}
 }
 
-func postingSourceLabels(posting *models.ReconciliationPostedEvent) (channel string, source string) {
-	switch posting.SourceKind {
-	case rc.SourceKindSavings:
-		return "bank", "招行储蓄卡"
-	case rc.SourceKindCard:
-		return "bank", "招行信用卡"
+func sourceKindChannel(kind string) string {
+	switch kind {
+	case rc.SourceKindSavings, rc.SourceKindCard:
+		return "bank"
 	case rc.SourceKindWechat:
-		return "wechat", "微信支付"
+		return "wechat"
 	case rc.SourceKindAlipay:
-		return "alipay", "支付宝"
+		return "alipay"
 	default:
-		return "manual", "对账导入"
+		return "manual"
 	}
+}
+
+func sourceKindLabel(kind string) string {
+	switch kind {
+	case rc.SourceKindSavings:
+		return "储蓄卡流水"
+	case rc.SourceKindCard:
+		return "信用卡账单"
+	case rc.SourceKindWechat:
+		return "微信支付账单"
+	case rc.SourceKindAlipay:
+		return "支付宝账单"
+	default:
+		return "对账导入"
+	}
+}
+
+func postingSourceLabels(posting *models.ReconciliationPostedEvent) (channel string, source string) {
+	return sourceKindChannel(posting.SourceKind), sourceKindLabel(posting.SourceKind)
 }
 
 func (d *workspaceData) metaAccount(account *models.Account) *models.ReconciliationWorkspaceMetaAccount {
@@ -680,6 +698,119 @@ func (s *ReconciliationService) GetWorkspaceRows(c core.Context, uid int64, peri
 		return []*models.ReconciliationWorkspaceRow{}, nil
 	}
 	return data.rows, nil
+}
+
+// GetTransactionEvidence returns the read-only multi-source evidence linked to
+// one native transaction. Manual or unlinked transactions return an empty list.
+func (s *ReconciliationService) GetTransactionEvidence(c core.Context, uid int64, transactionId string) (*models.ReconciliationWorkspaceTransactionEvidenceResult, error) {
+	if err := s.ensureReadable(); err != nil {
+		return nil, err
+	}
+	txId, err := strconv.ParseInt(strings.TrimSpace(transactionId), 10, 64)
+	if err != nil || txId <= 0 {
+		return nil, errs.ErrTransactionIdInvalid
+	}
+	db := s.UserDataDB(uid)
+	transaction := &models.Transaction{}
+	has, err := db.NewSession(c).Where("uid=? AND deleted=? AND transaction_id=?", uid, false, txId).Get(transaction)
+	if err != nil {
+		return nil, err
+	}
+	if !has {
+		return nil, errs.ErrTransactionNotFound
+	}
+
+	accounts, err := s.getAllAccounts(c, uid)
+	if err != nil {
+		return nil, err
+	}
+	accountName := ""
+	for _, account := range accounts {
+		if account != nil && account.AccountId == transaction.AccountId {
+			accountName = account.Name
+			break
+		}
+	}
+
+	var postings []*models.ReconciliationPostedEvent
+	if err = db.NewSession(c).Where("uid=?", uid).OrderBy("created_unix_time asc, posted_id asc").Find(&postings); err != nil {
+		return nil, err
+	}
+	var batches []*models.ReconciliationBatch
+	if err = db.NewSession(c).Where("uid=?", uid).Find(&batches); err != nil {
+		return nil, err
+	}
+	batchSeq := make(map[string]int32, len(batches))
+	for _, batch := range batches {
+		if batch != nil {
+			batchSeq[batch.BatchId] = batch.Seq
+		}
+	}
+	var files []*models.ReconciliationFile
+	if err = db.NewSession(c).Where("uid=?", uid).OrderBy("created_unix_time asc, file_row_id asc").Find(&files); err != nil {
+		return nil, err
+	}
+	fileNames := make(map[string][]string)
+	for _, file := range files {
+		if file == nil {
+			continue
+		}
+		names := fileNames[file.BatchId]
+		duplicate := false
+		for _, name := range names {
+			if name == file.Name {
+				duplicate = true
+				break
+			}
+		}
+		if !duplicate {
+			fileNames[file.BatchId] = append(names, file.Name)
+		}
+	}
+
+	result := &models.ReconciliationWorkspaceTransactionEvidenceResult{
+		Evidence: make([]*models.ReconciliationWorkspaceTransactionEvidence, 0),
+	}
+	for _, posting := range postings {
+		if posting == nil || !isActivePosting(posting) {
+			continue
+		}
+		ids := parseTransactionIds(posting.TransactionIds)
+		matched := false
+		related := make([]string, 0, len(ids))
+		for _, id := range ids {
+			related = append(related, strconv.FormatInt(id, 10))
+			if id == txId {
+				matched = true
+			}
+		}
+		if !matched {
+			continue
+		}
+		names := fileNames[posting.BatchId]
+		if names == nil {
+			names = make([]string, 0)
+		}
+		result.Evidence = append(result.Evidence, &models.ReconciliationWorkspaceTransactionEvidence{
+			TransactionId:         strconv.FormatInt(txId, 10),
+			EventId:               posting.EventId,
+			Group:                 posting.Group,
+			SourceKind:            posting.SourceKind,
+			Channel:               sourceKindChannel(posting.SourceKind),
+			Verify:                "voucher",
+			AccountId:             strconv.FormatInt(transaction.AccountId, 10),
+			AccountName:           accountName,
+			BatchId:               posting.BatchId,
+			BatchSeq:              batchSeq[posting.BatchId],
+			FileNames:             names,
+			ExternalId:            posting.ExternalId,
+			RelatedExternalId:     posting.RelatedExternalId,
+			Name:                  posting.Name,
+			Amount:                posting.Amount,
+			RelatedTransactionIds: related,
+		})
+	}
+	return result, nil
 }
 
 func (s *ReconciliationService) buildAssetsView(data *workspaceData) *models.ReconciliationWorkspaceAssetsView {
@@ -1006,7 +1137,7 @@ func (d *workspaceData) uncategorizedRows() []*models.ReconciliationWorkspaceRev
 		localTime := time.Unix(transaction.TransactionTime/1000, 0).In(time.FixedZone("local", offset*60))
 		source := "手工记录"
 		if posting := d.postingByTx[transaction.TransactionId]; posting != nil {
-			_, source = postingSourceLabels(posting)
+			source = d.accounts[accountIndex].Name
 			if posting.Group == "merge" {
 				source += " · 补证"
 			}
@@ -1320,10 +1451,10 @@ func (s *ReconciliationService) GetWorkspaceSettings(c core.Context, uid int64) 
 		Rules: make([]*models.ReconciliationWorkspaceRule, 0),
 	}
 	labels := []struct{ kind, label string }{
-		{rc.SourceKindSavings, "招行储蓄卡"},
-		{rc.SourceKindCard, "招行信用卡"},
-		{rc.SourceKindWechat, "微信支付"},
-		{rc.SourceKindAlipay, "支付宝账户"},
+		{rc.SourceKindSavings, sourceKindLabel(rc.SourceKindSavings)},
+		{rc.SourceKindCard, sourceKindLabel(rc.SourceKindCard)},
+		{rc.SourceKindWechat, sourceKindLabel(rc.SourceKindWechat)},
+		{rc.SourceKindAlipay, sourceKindLabel(rc.SourceKindAlipay)},
 	}
 	for _, item := range labels {
 		if raw, exists, settingErr := s.getSetting(c, uid, "binding:"+item.kind); settingErr == nil && exists {

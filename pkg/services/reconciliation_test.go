@@ -329,7 +329,7 @@ func TestReconciliationFourSourceImportCommitAndReadback(t *testing.T) {
 	}
 	merged := byTitle["巷口面馆 工作午餐"]
 	require.NotNil(t, merged)
-	assert.Equal(t, "微信支付 · 补证", merged.Source)
+	assert.Equal(t, "微信零钱 · 补证", merged.Source)
 	assert.Equal(t, "voucher", merged.Verify)
 	assert.Equal(t, "wechat", merged.Channel)
 	savingsRow := byTitle["青禾百货-储蓄卡出资"]
@@ -1125,7 +1125,7 @@ func TestReconciliationUndoProtection(t *testing.T) {
 	require.NoError(t, err)
 	for _, row := range rows {
 		if row.Title == "巷口面馆 工作午餐" {
-			assert.Equal(t, "微信支付 · 补证", row.Source)
+			assert.Equal(t, "微信零钱 · 补证", row.Source)
 			assert.Equal(t, "voucher", row.Verify)
 		}
 	}

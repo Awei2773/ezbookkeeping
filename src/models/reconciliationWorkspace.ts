@@ -1,8 +1,8 @@
-// 多源对账工作台（演示 / 前端 mock 模式）视图模型。
-// 金额均以分计；时间为 2026 年 3 月内的日号（date 为 1..31）。
+// 多源对账工作台视图模型。
+// 金额均以分计；date 为所选月份内的日号（1..31）。
 
-export type WorkspaceScreen = 'home' | 'transactions' | 'import' | 'preview' | 'entry' | 'result' | 'review'
-    | 'accounts' | 'statement' | 'coverage' | 'stats' | 'batches' | 'invest' | 'settings';
+export type WorkspaceScreen = 'import' | 'preview' | 'entry' | 'result' | 'review'
+    | 'statement' | 'coverage' | 'batches' | 'invest' | 'settings';
 
 export type WorkspaceChannel = 'wechat' | 'alipay' | 'bank' | 'manual';
 export type WorkspaceVerify = 'pending' | 'voucher' | 'manual';
@@ -57,6 +57,29 @@ export interface WorkspaceAccountView extends WorkspaceMetaAccount {
     base: number | null;
     statusKey: WorkspaceAccountStatus;
     gapCount: number;
+}
+
+export interface WorkspaceTransactionEvidence {
+    transactionId: string;
+    eventId: string;
+    group: string;
+    sourceKind: string;
+    channel: WorkspaceChannel;
+    verify: WorkspaceVerify;
+    accountId: string;
+    accountName: string;
+    batchId: string;
+    batchSeq: number;
+    fileNames: string[];
+    externalId: string;
+    relatedExternalId: string;
+    name: string;
+    amount: number;
+    relatedTransactionIds: string[];
+}
+
+export interface WorkspaceTransactionEvidenceResult {
+    evidence: WorkspaceTransactionEvidence[];
 }
 
 export interface WorkspaceCoverageView {
@@ -221,15 +244,6 @@ export interface WorkspaceBatchView {
     removedEvents: WorkspaceBatchEvent[];
 }
 
-export interface WorkspaceAssetsView {
-    cashAccounts: number[];
-    cashTotal: number;
-    debt: number | null;
-    investment: number | null;
-    net: number | null;
-    complete: boolean;
-}
-
 export interface WorkspaceInvestExecution {
     actual: number;
     assigned0: number;
@@ -261,24 +275,13 @@ export interface WorkspaceSettingsView {
     modelSuggestionOff: boolean;
 }
 
-export interface WorkspaceStatsView {
-    dailyTotal: number;
-    categories: { category: string; amount: number }[];
-    investmentNet: number;
-    assets: WorkspaceAssetsView;
-}
-
 export interface WorkspaceView {
-    appliedFiles: number[];
-    pending: boolean;
     rows: WorkspaceRow[];
     accounts: WorkspaceAccountView[];
     coverage: WorkspaceCoverageView[];
     statement: WorkspaceStatementView[];
     review: WorkspaceReviewView;
     batches: WorkspaceBatchView[];
-    stats: WorkspaceStatsView;
-    home: { assets: WorkspaceAssetsView; todoCount: number };
     invest: WorkspaceInvestView;
     settings: WorkspaceSettingsView;
 }

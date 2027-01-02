@@ -34,15 +34,15 @@
             <v-alert v-else type="success" variant="tonal" class="mb-3">
                 <div class="font-weight-medium mb-1">{{ tt('No Pending Amount Conflicts') }}</div>
                 <div class="recon-muted mb-2">{{ decisionText }}</div>
-                <v-btn size="small" color="primary" variant="tonal" @click="store.go('transactions')">{{ tt('View Transactions') }}</v-btn>
+                <v-btn size="small" color="primary" variant="tonal" @click="openNativeTransactions">{{ tt('View Transactions') }}</v-btn>
             </v-alert>
 
             <v-card variant="outlined">
                 <v-card-title>{{ tt('Next Step') }}</v-card-title>
                 <v-card-text>
-                    <div class="recon-row cursor-pointer" @click="store.accountIndex = 0; store.go('statement')">
+                    <div class="recon-row cursor-pointer" @click="store.go('coverage')">
                         <div>
-                            <div class="font-weight-medium">{{ tt('Account Statement') }}</div>
+                            <div class="font-weight-medium">{{ tt('Reconciliation') }}</div>
                             <div class="recon-muted">{{ tt('Check coverage and verify closing balance') }}</div>
                         </div>
                         <v-btn variant="text">{{ tt('Open') }}</v-btn>
@@ -324,7 +324,7 @@
                         <div class="recon-muted">{{ r.accountName }} · {{ r.source }}</div>
                     </div>
                     <v-select density="compact" hide-details variant="outlined" style="max-width: 130px;" :label="tt('Category')"
-                              :items="CATEGORIES" :model-value="r.category"
+                              :items="categoryOptions" :model-value="r.category"
                               @update:model-value="(v) => assignCategory(r.id, v)" />
                 </div>
             </v-card-text>
@@ -453,6 +453,7 @@
 
 <script setup lang="ts">
 import { computed, nextTick, onBeforeUnmount, onMounted, reactive, ref, watch } from 'vue';
+import { useRouter } from 'vue-router';
 import {
     mdiAlertOutline,
     mdiClose,
@@ -462,6 +463,8 @@ import {
 
 import { useI18n } from '@/locales/helpers.ts';
 import { useReconciliationWorkspaceStore } from '@/stores/reconciliationWorkspace.ts';
+import { useTransactionCategoriesStore } from '@/stores/transactionCategory.ts';
+import { CategoryType } from '@/core/category.ts';
 import { formatMoney, formatSigned } from '@/lib/reconciliationWorkspace.ts';
 import type {
     WorkspaceReviewAction,
@@ -470,8 +473,8 @@ import type {
 
 const { tt } = useI18n();
 const store = useReconciliationWorkspaceStore();
-
-const CATEGORIES = ['日用', '餐饮', '学习', '出行', '待分类'];
+const router = useRouter();
+const transactionCategoriesStore = useTransactionCategoriesStore();
 
 const view = computed(() => store.view);
 const review = computed(() => view.value?.review ?? {
@@ -480,6 +483,23 @@ const review = computed(() => view.value?.review ?? {
     uncategorized: [],
 });
 const conflict = computed(() => review.value.conflict);
+const categoryOptions = computed<string[]>(() => {
+    const names = new Set<string>();
+    for (const type of [CategoryType.Expense, CategoryType.Income, CategoryType.Transfer]) {
+        const categories = transactionCategoriesStore.allTransactionCategories[type] ?? [];
+        for (const category of categories) {
+            if (category.hidden) {
+                continue;
+            }
+            for (const subCategory of category.subCategories ?? []) {
+                if (!subCategory.hidden) {
+                    names.add(subCategory.name);
+                }
+            }
+        }
+    }
+    return Array.from(names);
+});
 const activeTodos = computed(() => review.value.todo.filter((t) => !t.held));
 const heldTodos = computed(() => review.value.todo.filter((t) => t.held));
 const reasonFilters = computed(() => {
@@ -771,6 +791,10 @@ function assignCategory(rowId: string, category: string): void {
     });
 }
 
+function openNativeTransactions(): void {
+    void router.push('/transaction/list');
+}
+
 watch(() => store.reviewDetail, (value) => {
     if (!value) {
         selectedCandidate.value = '';
@@ -831,6 +855,7 @@ watch([filteredTodos, detail], () => {
 
 onMounted(() => {
     ensureSelection();
+    void transactionCategoriesStore.loadAllCategories({ force: false });
     window.addEventListener('resize', onWindowResize);
     void nextTick(measureAllScrollbars);
 });

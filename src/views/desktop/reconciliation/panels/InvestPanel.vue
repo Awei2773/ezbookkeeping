@@ -6,7 +6,7 @@
                 <div class="recon-muted">{{ tt('By Account') }} · {{ meta.period }}</div>
             </div>
             <v-spacer />
-            <v-btn variant="text" @click="store.go('accounts')">{{ tt('Back To Accounts') }}</v-btn>
+            <v-btn variant="text" @click="openNativeAccounts">{{ tt('Open Native Accounts') }}</v-btn>
         </div>
 
         <v-tabs v-model="store.investTab" density="compact" class="mb-3">
@@ -222,6 +222,7 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { useRouter } from 'vue-router';
 
 import { useI18n } from '@/locales/helpers.ts';
 import { useReconciliationWorkspaceStore } from '@/stores/reconciliationWorkspace.ts';
@@ -229,6 +230,11 @@ import { daysInMonth, formatDaySlash, formatMoney } from '@/lib/reconciliationWo
 
 const { tt } = useI18n();
 const store = useReconciliationWorkspaceStore();
+const router = useRouter();
+
+function openNativeAccounts(): void {
+    void router.push('/account/list');
+}
 
 const FREQS = ['每日', '每周', '每月', '交易日'];
 const allocOptions = [

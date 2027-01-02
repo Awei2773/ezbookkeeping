@@ -26,28 +26,14 @@
                 </v-alert>
                 <v-progress-linear :indeterminate="true" v-if="store.loading" class="mb-3" />
 
-                <div v-if="showPeriodBar" class="recon-period-bar">
-                    <v-btn :icon="mdiChevronLeft" variant="outlined" size="small" density="comfortable"
-                           :aria-label="tt('Previous Period')" :disabled="store.loading" @click="store.shiftCurrentPeriod(-1)" />
-                    <input type="month" class="recon-month-input" :value="currentPeriodValue" :disabled="store.loading"
-                           @change="onPeriodChange" />
-                    <v-btn :icon="mdiChevronRight" variant="outlined" size="small" density="comfortable"
-                           :aria-label="tt('Next Period')" :disabled="store.loading" @click="store.shiftCurrentPeriod(1)" />
-                    <v-btn variant="text" size="small" :disabled="store.loading" @click="store.resetPeriod()">{{ tt('This Month') }}</v-btn>
-                </div>
-
                 <template v-if="store.snapshot">
-                    <home-panel v-if="store.screen === 'home'" />
-                    <transactions-panel v-else-if="store.screen === 'transactions'" />
-                    <import-panel v-else-if="store.screen === 'import'" />
+                    <import-panel v-if="store.screen === 'import'" />
                     <analysis-panel v-else-if="store.screen === 'preview'" />
                     <entry-panel v-else-if="store.screen === 'entry'" />
                     <result-panel v-else-if="store.screen === 'result'" />
                     <review-panel v-else-if="store.screen === 'review'" />
-                    <accounts-panel v-else-if="store.screen === 'accounts'" />
                     <statement-panel v-else-if="store.screen === 'statement'" />
                     <coverage-panel v-else-if="store.screen === 'coverage'" />
-                    <stats-panel v-else-if="store.screen === 'stats'" />
                     <batches-panel v-else-if="store.screen === 'batches'" />
                     <invest-panel v-else-if="store.screen === 'invest'" />
                     <settings-panel v-else-if="store.screen === 'settings'" />
@@ -85,84 +71,66 @@
 
 <script setup lang="ts">
 import { computed, onBeforeUnmount, onMounted, ref } from 'vue';
-import { useRoute } from 'vue-router';
+import { useRoute, useRouter } from 'vue-router';
 
 import MainPageLayout from '@/components/desktop/MainPageLayout.vue';
 
-import HomePanel from './panels/HomePanel.vue';
-import TransactionsPanel from './panels/TransactionsPanel.vue';
 import ImportPanel from './panels/ImportPanel.vue';
 import AnalysisPanel from './panels/AnalysisPanel.vue';
 import EntryPanel from './panels/EntryPanel.vue';
 import ResultPanel from './panels/ResultPanel.vue';
 import ReviewPanel from './panels/ReviewPanel.vue';
-import AccountsPanel from './panels/AccountsPanel.vue';
 import StatementPanel from './panels/StatementPanel.vue';
 import CoveragePanel from './panels/CoveragePanel.vue';
-import StatsPanel from './panels/StatsPanel.vue';
 import BatchesPanel from './panels/BatchesPanel.vue';
 import InvestPanel from './panels/InvestPanel.vue';
 import SettingsPanel from './panels/SettingsPanel.vue';
 
 import { useI18n } from '@/locales/helpers.ts';
 import { useReconciliationWorkspaceStore } from '@/stores/reconciliationWorkspace.ts';
+import { nativeRouteForRemovedScreen } from '@/lib/reconciliationWorkspace.ts';
 import type { WorkspaceScreen } from '@/models/reconciliationWorkspace.ts';
 
 import {
     mdiAlertCircleOutline,
     mdiChartLine,
-    mdiChartPie,
-    mdiChevronLeft,
-    mdiChevronRight,
     mdiCog,
-    mdiCreditCard,
     mdiHistory,
-    mdiHome,
-    mdiListBox,
+    mdiScaleBalance,
     mdiUpload,
 } from '@mdi/js';
 
 const { tt } = useI18n();
 const store = useReconciliationWorkspaceStore();
 const route = useRoute();
+const router = useRouter();
 
 const dragActive = ref<boolean>(false);
 let dragDepth = 0;
 
 const navItems: { screen: WorkspaceScreen; label: string; icon: string }[] = [
-    { screen: 'home', label: 'Ledger Overview', icon: mdiHome },
-    { screen: 'transactions', label: 'Transactions', icon: mdiListBox },
     { screen: 'import', label: 'Multi-source Import', icon: mdiUpload },
     { screen: 'review', label: 'Pending Review', icon: mdiAlertCircleOutline },
-    { screen: 'accounts', label: 'Accounts', icon: mdiCreditCard },
-    { screen: 'stats', label: 'Statistics', icon: mdiChartPie },
+    { screen: 'coverage', label: 'Reconciliation', icon: mdiScaleBalance },
     { screen: 'batches', label: 'Import Batches', icon: mdiHistory },
+    { screen: 'settings', label: 'Import Configuration', icon: mdiCog },
     { screen: 'invest', label: 'Investment', icon: mdiChartLine },
-    { screen: 'settings', label: 'Account Binding and Categories', icon: mdiCog },
 ];
 
-const reviewBadge = computed<number>(() => store.view?.home.todoCount ?? 0);
-
-const currentPeriodValue = computed<string>(() => store.meta?.period ?? '');
-const showPeriodBar = computed<boolean>(() => !!store.snapshot && !!store.meta
-    && !['import', 'preview', 'entry', 'result', 'review', 'statement', 'coverage'].includes(store.screen));
-
-function onPeriodChange(event: Event): void {
-    const input = event.target as HTMLInputElement;
-    if (input.value) {
-        store.setPeriod(input.value).catch(() => {});
+const reviewBadge = computed<number>(() => {
+    const review = store.view?.review;
+    if (!review) {
+        return 0;
     }
-}
+    return review.todo.length + review.uncategorized.length + (review.conflict.pending ? 1 : 0);
+});
 
 function isActive(screen: WorkspaceScreen): boolean {
     if (screen === store.screen) {
         return true;
     }
-    if (screen === 'accounts' && ['statement', 'coverage'].includes(store.screen)) {
+    if (screen === 'coverage' && store.screen === 'statement') {
         return true;
-    }
-    if (screen === 'accounts' && store.screen === 'invest') {
-        return false;
     }
     if (screen === 'import' && ['preview', 'entry'].includes(store.screen)) {
         return true;
@@ -180,17 +148,20 @@ function applyQuery(): void {
     }
 
     const screen = route.query['screen'];
-    if (typeof screen === 'string' && SCREENS.includes(screen as WorkspaceScreen)) {
-        if (screen === 'statement' && store.accountIndex === 3) {
-            store.go('invest');
-        } else {
+    if (typeof screen === 'string') {
+        const redirect = nativeRouteForRemovedScreen(screen);
+        if (redirect) {
+            void router.replace(redirect);
+            return;
+        }
+        if (SCREENS.includes(screen as WorkspaceScreen)) {
             store.go(screen as WorkspaceScreen);
         }
     }
 }
 
-const SCREENS: WorkspaceScreen[] = ['home', 'transactions', 'import', 'preview', 'entry', 'result', 'review',
-    'accounts', 'statement', 'coverage', 'stats', 'batches', 'invest', 'settings'];
+const SCREENS: WorkspaceScreen[] = ['import', 'preview', 'entry', 'result', 'review',
+    'statement', 'coverage', 'batches', 'invest', 'settings'];
 
 function isFileDrag(event: DragEvent): boolean {
     return Array.from(event.dataTransfer?.types ?? []).includes('Files');

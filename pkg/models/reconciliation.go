@@ -823,6 +823,38 @@ type ReconciliationWorkspaceReviewUncategorized struct {
 	Source      string `json:"source"`
 }
 
+// ReconciliationWorkspaceTransactionEvidence represents one multi-source
+// evidence record linked to a native transaction.
+type ReconciliationWorkspaceTransactionEvidence struct {
+	TransactionId         string   `json:"transactionId"`
+	EventId               string   `json:"eventId"`
+	Group                 string   `json:"group"`
+	SourceKind            string   `json:"sourceKind"`
+	Channel               string   `json:"channel"`
+	Verify                string   `json:"verify"`
+	AccountId             string   `json:"accountId"`
+	AccountName           string   `json:"accountName"`
+	BatchId               string   `json:"batchId"`
+	BatchSeq              int32    `json:"batchSeq"`
+	FileNames             []string `json:"fileNames"`
+	ExternalId            string   `json:"externalId"`
+	RelatedExternalId     string   `json:"relatedExternalId"`
+	Name                  string   `json:"name"`
+	Amount                int64    `json:"amount"`
+	RelatedTransactionIds []string `json:"relatedTransactionIds"`
+}
+
+// ReconciliationWorkspaceTransactionEvidenceResult represents
+// /transactions/evidence.json result.
+type ReconciliationWorkspaceTransactionEvidenceResult struct {
+	Evidence []*ReconciliationWorkspaceTransactionEvidence `json:"evidence"`
+}
+
+// ReconciliationTransactionEvidenceQuery represents the transaction evidence query.
+type ReconciliationTransactionEvidenceQuery struct {
+	TransactionId string `form:"transaction_id" binding:"required"`
+}
+
 // ReconciliationWorkspaceReviewView represents /review.json result.
 type ReconciliationWorkspaceReviewView struct {
 	Conflict      *ReconciliationWorkspaceReviewConflict        `json:"conflict"`

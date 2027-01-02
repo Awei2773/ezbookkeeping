@@ -522,6 +522,7 @@ func startWebServer(c *core.CliContext) error {
 					reconciliationRoute.GET("/meta.json", bindApi(api.Reconciliations.MetaHandler, config))
 					reconciliationRoute.GET("/overview.json", bindApi(api.Reconciliations.OverviewHandler, config))
 					reconciliationRoute.GET("/rows.json", bindApi(api.Reconciliations.RowsHandler, config))
+					reconciliationRoute.GET("/transactions/evidence.json", bindApi(api.Reconciliations.TransactionEvidenceHandler, config))
 					reconciliationRoute.GET("/coverage.json", bindApi(api.Reconciliations.CoverageHandler, config))
 					reconciliationRoute.GET("/review.json", bindApi(api.Reconciliations.ReviewHandler, config))
 					reconciliationRoute.GET("/review/detail.json", bindApi(api.Reconciliations.ReviewDetailHandler, config))

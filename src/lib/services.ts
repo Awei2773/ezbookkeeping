@@ -34,9 +34,8 @@ import type {
     WorkspaceRow,
     WorkspaceSettingsView,
     WorkspaceStatementView,
-    WorkspaceStatsView,
+    WorkspaceTransactionEvidenceResult,
     WorkspaceUndoPreview,
-    WorkspaceView,
 } from '@/models/reconciliationWorkspace.ts';
 import {
     TransactionType
@@ -1071,13 +1070,14 @@ export default {
         const query = period ? `?period=${encodeURIComponent(period)}` : '';
         return axios.get<ApiResponse<WorkspaceMeta>>(`v1/reconciliation/meta.json${query}`);
     },
-    getReconciliationOverview: (period?: string): ApiResponsePromise<{ home: WorkspaceView['home']; pending: boolean }> => {
-        const query = period ? `?period=${encodeURIComponent(period)}` : '';
-        return axios.get<ApiResponse<{ home: WorkspaceView['home']; pending: boolean }>>(`v1/reconciliation/overview.json${query}`);
-    },
     getReconciliationRows: (period?: string): ApiResponsePromise<{ rows: WorkspaceRow[] }> => {
         const query = period ? `?period=${encodeURIComponent(period)}` : '';
         return axios.get<ApiResponse<{ rows: WorkspaceRow[] }>>(`v1/reconciliation/rows.json${query}`);
+    },
+    getReconciliationTransactionEvidence: (transactionId: string): ApiResponsePromise<WorkspaceTransactionEvidenceResult> => {
+        return axios.get<ApiResponse<WorkspaceTransactionEvidenceResult>>(`v1/reconciliation/transactions/evidence.json?transaction_id=${encodeURIComponent(transactionId)}`, {
+            ignoreError: true
+        } as ApiRequestConfig);
     },
     getReconciliationCoverage: (period?: string): ApiResponsePromise<{ coverage: WorkspaceCoverageView[] }> => {
         const query = period ? `?period=${encodeURIComponent(period)}` : '';
@@ -1097,20 +1097,6 @@ export default {
     getReconciliationStatementList: (period?: string): ApiResponsePromise<{ statement: WorkspaceStatementView[] }> => {
         const query = period ? `?period=${encodeURIComponent(period)}` : '';
         return axios.get<ApiResponse<{ statement: WorkspaceStatementView[] }>>(`v1/reconciliation/statements.json${query}`);
-    },
-    getReconciliationStats: (req: { period?: string; startPeriod?: string; endPeriod?: string } = {}): ApiResponsePromise<{ stats: WorkspaceStatsView }> => {
-        const params = new URLSearchParams();
-        if (req.period) {
-            params.set('period', req.period);
-        }
-        if (req.startPeriod) {
-            params.set('start_period', req.startPeriod);
-        }
-        if (req.endPeriod) {
-            params.set('end_period', req.endPeriod);
-        }
-        const query = params.size ? `?${params.toString()}` : '';
-        return axios.get<ApiResponse<{ stats: WorkspaceStatsView }>>(`v1/reconciliation/stats.json${query}`);
     },
     getReconciliationBatches: (): ApiResponsePromise<{ batches: WorkspaceBatchView[] }> => {
         return axios.get<ApiResponse<{ batches: WorkspaceBatchView[] }>>('v1/reconciliation/batches.json');
