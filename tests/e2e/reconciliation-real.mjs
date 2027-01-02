@@ -132,17 +132,6 @@ async function clickNav(page, label) {
     await page.waitForTimeout(500);
 }
 
-async function selectWorkspacePeriod(page, period) {
-    const input = page.locator('.recon-period-bar input[type=month]').first();
-    await input.waitFor({ state: 'visible', timeout: 60000 });
-    if ((await input.inputValue()) === period) {
-        return;
-    }
-    const response = page.waitForResponse((item) => item.url().includes('/reconciliation/rows.json?period=')
-        && item.url().includes(`period=${period}`), { timeout: 60000 });
-    await input.fill(period);
-    await response;
-}
 
 function shiftPeriod(period, delta) {
     let [year, month] = period.split('-').map(Number);
@@ -261,22 +250,37 @@ async function main() {
         }
         await page.getByRole('heading', { name: 'Selected Transactions Processed' }).waitFor({ timeout: 120000 });
 
-        log('read back transactions, pending review, accounts and batches in the workspace');
-        await clickNav(page, 'Transactions');
-        await selectWorkspacePeriod(page, fixturePeriod);
-        await page.getByText('青禾百货-储蓄卡出资').first().waitFor({ timeout: 30000 });
-        await clickNav(page, 'Pending Review');
+        log('result links to native transactions and removed workspace modules are gone');
+        await page.getByRole('button', { name: 'View Posted Entries' }).click();
+        await page.waitForFunction(() => window.location.hash.startsWith('#/transaction/list'), null, { timeout: 60000 });
+        await page.getByText('青禾百货-储蓄卡出资').first().waitFor({ timeout: 60000 });
+
+        await openWorkspace(page, 'review');
+        const removedNavLabels = ['Ledger Overview', 'Transactions', 'Accounts', 'Statistics'];
+        const navText = await page.locator('.reconciliation-nav').innerText();
+        for (const label of removedNavLabels) {
+            assert.ok(!navText.includes(label), `removed workspace module should not be in navigation: ${label}`);
+        }
         await page.getByText('Fix By Statement').first().waitFor({ timeout: 30000 });
         await page.getByText('¥2.00').first().waitFor({ timeout: 30000 });
-        await clickNav(page, 'Accounts');
-        await page.getByText('455.00').first().waitFor({ timeout: 30000 });
         await clickNav(page, 'Import Batches');
         await page.getByText('招行储蓄卡_2026-12.pdf').first().waitFor({ timeout: 30000 });
+        await clickNav(page, 'Reconciliation');
+        await page.getByRole('heading', { name: 'Reconciliation' }).waitFor({ timeout: 30000 });
+        await page.getByText('招行储蓄卡').first().waitFor({ timeout: 30000 });
+        await clickNav(page, 'Import Configuration');
+        await page.getByRole('heading', { name: 'Import Configuration' }).waitFor({ timeout: 30000 });
+        await page.getByText('Account Mapping').first().waitFor({ timeout: 30000 });
 
-        log('read back native transaction and account pages');
+        log('read back native transaction and account pages with multi-source evidence');
         const nativeTransactionPage = await context.newPage();
         await nativeTransactionPage.goto(`${appUrl}/desktop.html#/transaction/list`, { waitUntil: 'networkidle', timeout: 120000 });
         await nativeTransactionPage.getByText('青禾百货-储蓄卡出资').first().waitFor({ timeout: 60000 });
+        await nativeTransactionPage.getByText('青禾百货-储蓄卡出资').first().click();
+        await nativeTransactionPage.getByRole('tab', { name: 'Multi-source Evidence' }).waitFor({ timeout: 60000 });
+        await nativeTransactionPage.getByRole('tab', { name: 'Multi-source Evidence' }).click();
+        await nativeTransactionPage.getByText('Source Batch').first().waitFor({ timeout: 30000 });
+        await nativeTransactionPage.getByText('Savings Card Statement').first().waitFor({ timeout: 30000 });
         await nativeTransactionPage.close();
         const nativeAccountPage = await context.newPage();
         await nativeAccountPage.goto(`${appUrl}/desktop.html#/account/list`, { waitUntil: 'networkidle', timeout: 120000 });
@@ -285,14 +289,14 @@ async function main() {
         await nativeAccountPage.close();
 
         log('verify statement, coverage and native ledger readback through the real API');
-        const statements = await api('GET', 'reconciliation/statements.json', { token });
+        const statements = await api('GET', `reconciliation/statements.json?period=${fixturePeriod}`, { token });
         const savingsStatement = statements.statement.find((item) => item.accountIndex === 0);
         assert.equal(savingsStatement.net, -14500);
         assert.equal(savingsStatement.current, 45500);
         assert.equal(savingsStatement.anchor, null);
-        const coverage = await api('GET', 'reconciliation/coverage.json', { token });
+        const coverage = await api('GET', `reconciliation/coverage.json?period=${fixturePeriod}`, { token });
         for (const item of coverage.coverage) assert.deepEqual(item.gaps, [], `${item.name} should be fully covered`);
-        const review = await api('GET', 'reconciliation/review.json', { token });
+        const review = await api('GET', `reconciliation/review.json?period=${fixturePeriod}`, { token });
         assert.equal(review.review.conflict.pending, true);
         assert.equal(review.review.conflict.handAmount, -1600);
         assert.equal(review.review.conflict.billAmount, -1800);
@@ -326,53 +330,13 @@ async function main() {
         const rangeStats = await api('GET', `reconciliation/stats.json?start_period=${previousPeriod}&end_period=${currentPeriod}`, { token });
         assert.equal(rangeStats.stats.dailyTotal, currentStats.stats.dailyTotal, 'empty leading month should not change the range total');
 
-        log('browse historical periods and use the statistics range picker in the real UI');
-        await clickNav(page, 'Transactions');
-        const periodInput = page.locator('.recon-period-bar input[type=month]').first();
-        await periodInput.waitFor({ timeout: 30000 });
-        await selectWorkspacePeriod(page, currentPeriod);
-        assert.equal(await periodInput.inputValue(), currentPeriod);
-        const previousRequest = page.waitForResponse((response) => response.url().includes('/reconciliation/rows.json?period=')
-            && response.url().includes(`period=${previousPeriod}`), { timeout: 30000 });
-        await page.getByRole('button', { name: 'Previous Period' }).click();
-        await previousRequest;
-        await page.getByText('No Posted Records In This Account This Month').first().waitFor({ timeout: 30000 });
-        assert.equal(await periodInput.inputValue(), previousPeriod);
-        const nextRequest = page.waitForResponse((response) => response.url().includes('/reconciliation/rows.json?period=')
-            && response.url().includes(`period=${currentPeriod}`), { timeout: 30000 });
-        await page.getByRole('button', { name: 'Next Period' }).click();
-        await nextRequest;
-        await page.getByText('青禾百货-储蓄卡出资').first().waitFor({ timeout: 30000 });
-        assert.equal(await periodInput.inputValue(), currentPeriod);
-
-        await clickNav(page, 'Statistics');
-        await page.getByRole('heading', { name: 'Statistics Analysis' }).waitFor({ timeout: 30000 });
-        const rangeToggle = page.getByRole('button', { name: 'Range', exact: true });
-        await rangeToggle.click();
-        await page.locator('input[type=month][aria-label="Start Period"]').waitFor({ timeout: 30000 });
-        await page.locator('input[type=month][aria-label="Start Period"]').fill(previousPeriod);
-        await page.locator('input[type=month][aria-label="End Period"]').fill(currentPeriod);
-        const rangeRequest = page.waitForResponse((response) => response.url().includes('/reconciliation/stats.json?')
-            && response.url().includes(`start_period=${previousPeriod}`)
-            && response.url().includes(`end_period=${currentPeriod}`), { timeout: 30000 });
-        await page.getByRole('button', { name: 'Apply', exact: true }).click();
-        const rangeResponse = await rangeRequest;
-        const rangeResult = await rangeResponse.json();
-        assert.equal(rangeResult.result.stats.dailyTotal, currentStats.stats.dailyTotal);
-        const statsBody = await page.locator('body').innerText();
-        assert.ok(statsBody.includes(`${previousPeriod} ~ ${currentPeriod}`), 'statistics should show the selected period range');
-        assert.ok(statsBody.includes(`¥${(currentStats.stats.dailyTotal / 100).toFixed(2)}`), 'statistics should show the real backend total');
-
         log('log out (new browser context) and log in again, then verify persistence');
         await context.close();
         const context2 = await browser.newContext({ locale: 'en-US', viewport: { width: 1440, height: 1100 } });
         const page2 = await context2.newPage();
         await login(page2);
-        await openWorkspace(page2, 'transactions');
-        await selectWorkspacePeriod(page2, fixturePeriod);
+        await page2.goto(`${appUrl}/desktop.html#/transaction/list`, { waitUntil: 'networkidle', timeout: 120000 });
         await page2.getByText('青禾百货-储蓄卡出资').first().waitFor({ timeout: 60000 });
-        await clickNav(page2, 'Accounts');
-        await page2.getByText('455.00').first().waitFor({ timeout: 60000 });
         await context2.close();
 
         log('E2E PASSED');

@@ -891,7 +891,7 @@ try {
     await page.locator('.recon-period-selector').waitFor({ state: 'visible', timeout: 60000 });
     await page.waitForTimeout(500);
     const coverageSelector = await readPeriodSelectorState();
-    assert.ok(coverageSelector.title.includes('账单覆盖'), `coverage title should stay 账单覆盖, got ${coverageSelector.title}`);
+    assert.ok(coverageSelector.title.includes('对账'), `coverage title should be 对账, got ${coverageSelector.title}`);
     assert.equal(coverageSelector.workspacePeriodBar, false, 'coverage page must hide the old period bar');
     assert.equal(coverageSelector.selectorInTitle, true, 'coverage selector must be in the title row');
     assert.equal(coverageSelector.groupButtonCount, 3, 'coverage selector must keep previous/dropdown/next buttons');

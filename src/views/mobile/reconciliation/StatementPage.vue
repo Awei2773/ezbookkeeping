@@ -323,7 +323,7 @@ function reload(): void {
 }
 
 function changeAmount(row: WorkspaceRow): number {
-    return (store.accountIndex === 3 || store.accountIndex === 4) ? -row.amount : row.amount;
+    return st.value?.isLiability ? -row.amount : row.amount;
 }
 
 function showDesktopImportNote(): void {
@@ -331,7 +331,7 @@ function showDesktopImportNote(): void {
 }
 
 function goReview(): void {
-    props.f7router.navigate('/reconciliation?tab=review');
+    props.f7router.navigate('/reconciliation');
 }
 
 function openAnchor(): void {

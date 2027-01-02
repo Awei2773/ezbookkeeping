@@ -10,7 +10,7 @@
             </div>
             <period-selector />
             <v-spacer />
-            <v-btn variant="text" @click="store.go('accounts')">{{ tt('Back To Accounts') }}</v-btn>
+            <v-btn variant="text" @click="store.go('coverage')">{{ tt('Back To Reconciliation') }}</v-btn>
         </div>
 
         <div class="recon-metrics">
@@ -84,7 +84,7 @@
             </v-card-text>
         </v-card>
 
-        <v-card variant="outlined" class="mb-3" v-if="store.accountIndex === 0">
+        <v-card variant="outlined" class="mb-3">
             <v-card-title>{{ tt('Post Period Changes') }}</v-card-title>
             <v-card-text>
                 <div v-if="st.afterRows.length === 0" class="recon-muted">{{ tt('No Posted Records In This Account This Month') }}</div>
@@ -175,9 +175,11 @@
 
 <script setup lang="ts">
 import { computed, ref } from 'vue';
+import { useRouter } from 'vue-router';
 
 import { useI18n } from '@/locales/helpers.ts';
 import { useReconciliationWorkspaceStore } from '@/stores/reconciliationWorkspace.ts';
+import { buildNativeTransactionListRoute } from '@/lib/reconciliationWorkspace.ts';
 import {
     ACCOUNT_STATUS_COLOR,
     ACCOUNT_STATUS_TEXT_KEY,
@@ -193,6 +195,7 @@ import PeriodSelector from '../PeriodSelector.vue';
 
 const { tt } = useI18n();
 const store = useReconciliationWorkspaceStore();
+const router = useRouter();
 
 const view = computed(() => store.view);
 const meta = computed(() => store.meta);
@@ -234,7 +237,7 @@ function blocked(): boolean {
 }
 
 function changeAmount(row: WorkspaceRow): number {
-    return (store.accountIndex === 3 || store.accountIndex === 4) ? -row.amount : row.amount;
+    return st.value?.isLiability ? -row.amount : row.amount;
 }
 
 const actionTitle = computed<string>(() => {
@@ -304,7 +307,7 @@ function handleAction(): void {
             compareOpen.value = true;
             break;
         default:
-            store.go('accounts');
+            store.go('coverage');
     }
 }
 
@@ -374,8 +377,8 @@ function restoreHistory(value: number): void {
 }
 
 function viewAccountTransactions(): void {
-    store.clearFilters();
-    store.filterAccount = store.accountIndex;
-    store.go('transactions');
+    if (account.value) {
+        void router.push(buildNativeTransactionListRoute(account.value.id, meta.value?.period || ''));
+    }
 }
 </script>

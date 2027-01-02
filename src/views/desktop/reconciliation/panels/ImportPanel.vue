@@ -80,6 +80,7 @@ import { computed, useTemplateRef } from 'vue';
 
 import { useI18n } from '@/locales/helpers.ts';
 import { useReconciliationWorkspaceStore } from '@/stores/reconciliationWorkspace.ts';
+import { evidenceSourceLabelKey } from '@/lib/reconciliationWorkspace.ts';
 import type { ReconciliationSourceKind } from '@/models/reconciliation.ts';
 
 const { tt } = useI18n();
@@ -88,14 +89,8 @@ const fileInput = useTemplateRef<HTMLInputElement>('fileInput');
 
 const meta = computed(() => store.meta);
 
-const KIND_LABELS: Record<ReconciliationSourceKind, string> = {
-    savings: '招行储蓄卡',
-    card: '招行信用卡',
-    wechat: '微信支付',
-    alipay: '支付宝',
-};
-const kindOptions = (Object.keys(KIND_LABELS) as ReconciliationSourceKind[])
-    .map((kind) => ({ title: KIND_LABELS[kind], value: kind }));
+const kindOptions = computed(() => (['savings', 'card', 'wechat', 'alipay'] as ReconciliationSourceKind[])
+    .map((kind) => ({ title: tt(evidenceSourceLabelKey(kind)), value: kind })));
 
 function pickFiles(): void {
     if (store.importLoading) {

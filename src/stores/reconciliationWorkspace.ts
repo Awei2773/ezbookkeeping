@@ -3,7 +3,7 @@ import { defineStore } from 'pinia';
 
 import services from '@/lib/services.ts';
 import { flowRangeOf, inferSourceKind, isValidFlowRange } from '@/lib/reconciliation.ts';
-import { nextMonthOf, shiftPeriod } from '@/lib/reconciliationWorkspace.ts';
+import { shiftPeriod } from '@/lib/reconciliationWorkspace.ts';
 import { isMockModeEnabled } from '@/lib/server_settings.ts';
 
 import type {
@@ -108,23 +108,11 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
     const errorMessage = ref<string>('');
 
     // 导航与筛选（纯前端状态）
-    const screen = ref<WorkspaceScreen>('home');
-    const month = ref<number>(3);
+    const screen = ref<WorkspaceScreen>('import');
     // 工作台当前浏览期间（YYYY-MM）；空字符串表示使用服务端默认（当前自然月）。
     const period = ref<string>('');
     // 服务端当前自然月；用于把选择器标签映射为“本月/上月/自定义月份”。
     const naturalCurrentPeriod = ref<string>('');
-    // 统计页时间区间（YYYY-MM）；非空 start+end 时按区间汇总，否则按浏览期间。
-    const statsRangeMode = ref<boolean>(false);
-    const statsStartPeriod = ref<string>('');
-    const statsEndPeriod = ref<string>('');
-    const filterAccount = ref<number>(-1);
-    const channelFilter = ref<string>('');
-    const verifyFilter = ref<string>('');
-    const sourceFilter = ref<string>('');
-    const categoryFilter = ref<string>('');
-    const batchFilter = ref<string>('');
-    const eventMode = ref<boolean>(false);
     const accountIndex = ref<number>(0);
     const reviewTab = ref<number>(0);
     const reviewFilter = ref<string>('all');
@@ -135,9 +123,7 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
     const reviewDetailEventId = ref<string>('');
     const reviewDetailLoading = ref<boolean>(false);
     const reviewActionLoading = ref<boolean>(false);
-    const statsTab = ref<number>(0);
     const investTab = ref<number>(0);
-    const savedFilter = ref<unknown[] | null>(null);
 
     // 导入流程状态
     const importFiles = ref<ImportFileEntry[]>([]);
@@ -162,7 +148,6 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
 
     const meta = computed(() => snapshot.value?.meta ?? null);
     const view = computed(() => snapshot.value?.view ?? null);
-    const state = computed(() => snapshot.value?.state ?? null);
     const currentAccount = computed(() => snapshot.value?.view.accounts[accountIndex.value] ?? null);
     const currentStatement = computed(() => snapshot.value?.view.statement[accountIndex.value] ?? null);
 
@@ -182,13 +167,6 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
 
     function resetPeriod(): Promise<void> {
         period.value = '';
-        return load();
-    }
-
-    function setStatsRange(startPeriod: string, endPeriod: string): Promise<void> {
-        statsRangeMode.value = !!(startPeriod || endPeriod);
-        statsStartPeriod.value = startPeriod || '';
-        statsEndPeriod.value = endPeriod || '';
         return load();
     }
 
@@ -212,44 +190,37 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
 
         return Promise.all([
             services.getReconciliationMeta(current),
-            services.getReconciliationOverview(current),
             services.getReconciliationRows(current),
             services.getReconciliationCoverage(current),
             services.getReconciliationReview(current),
             services.getReconciliationAccounts(current),
             services.getReconciliationStatementList(current),
-            statsRangeMode.value
-                ? services.getReconciliationStats({ startPeriod: statsStartPeriod.value, endPeriod: statsEndPeriod.value })
-                : services.getReconciliationStats({ period: current }),
             services.getReconciliationBatches(),
             services.getReconciliationInvest(),
             services.getReconciliationSettings(),
         ]).then(([
             metaReply,
-            overviewReply,
             rowsReply,
             coverageReply,
             reviewReply,
             accountsReply,
             statementsReply,
-            statsReply,
             batchesReply,
             investReply,
             settingsReply,
         ]) => {
-            const replies = [metaReply, overviewReply, rowsReply, coverageReply, reviewReply, accountsReply,
-                statementsReply, statsReply, batchesReply, investReply, settingsReply];
+            const replies = [metaReply, rowsReply, coverageReply, reviewReply, accountsReply,
+                statementsReply, batchesReply, investReply, settingsReply];
             const failed = replies.find((reply) => !reply.data || !reply.data.success || !reply.data.result);
 
-            if (failed || !metaReply.data.result || !overviewReply.data.result || !rowsReply.data.result
+            if (failed || !metaReply.data.result || !rowsReply.data.result
                 || !coverageReply.data.result || !reviewReply.data.result || !accountsReply.data.result
-                || !statementsReply.data.result || !statsReply.data.result || !batchesReply.data.result
+                || !statementsReply.data.result || !batchesReply.data.result
                 || !investReply.data.result || !settingsReply.data.result) {
                 throw { message: responseError(failed) || 'Unable to load reconciliation workspace' };
             }
 
             const meta = metaReply.data.result;
-            const overview = overviewReply.data.result;
             if (!current) {
                 naturalCurrentPeriod.value = meta.period || `${meta.year}-${String(meta.month).padStart(2, '0')}`;
             }
@@ -257,26 +228,18 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
             snapshot.value = {
                 meta,
                 view: {
-                    appliedFiles: [],
-                    pending: overview.pending,
                     rows: rowsReply.data.result.rows,
                     accounts: accountsReply.data.result.accounts,
                     coverage: coverageReply.data.result.coverage,
                     statement: statementsReply.data.result.statement,
                     review: reviewReply.data.result.review,
                     batches: batchesReply.data.result.batches,
-                    stats: statsReply.data.result.stats,
-                    home: overview.home,
                     invest: investReply.data.result.invest,
                     settings: settingsReply.data.result.settings,
                 },
             };
             loading.value = false;
 
-            const nextMonth = nextMonthOf(meta.year, meta.month).month;
-            if (month.value !== meta.month && month.value !== nextMonth) {
-                month.value = meta.month;
-            }
             void recoverPendingCommits();
         }).catch((error) => {
             loading.value = false;
@@ -953,26 +916,16 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
         return runService(() => services.setReconciliationSuggestion({ off }));
     }
 
-    function clearFilters(): void {
-        filterAccount.value = -1;
-        channelFilter.value = '';
-        verifyFilter.value = '';
-        sourceFilter.value = '';
-        categoryFilter.value = '';
-        batchFilter.value = '';
-    }
-
     return {
         snapshot, loading, errorMessage,
-        screen, month, period, naturalCurrentPeriod, statsRangeMode, statsStartPeriod, statsEndPeriod,
-        filterAccount, channelFilter, verifyFilter, sourceFilter, categoryFilter, batchFilter, eventMode,
+        screen, period, naturalCurrentPeriod,
         accountIndex, reviewTab, reviewFilter, reviewSearch, reviewSource, reviewAccount,
         reviewDetail, reviewDetailEventId, reviewDetailLoading, reviewActionLoading,
-        statsTab, investTab, savedFilter,
+        investTab,
         importFiles, importBatchId, importPreviewRev, importPreview, importSelectedEventIds,
         importLoading, importError, importCommand, recoveredCommands, importAccountIds, importFileAccounts, importFileRanges, page, pageSize,
-        meta, view, state, currentAccount, currentStatement,
-        go, load, setPeriod, shiftCurrentPeriod, resetPeriod, setStatsRange,
+        meta, view, currentAccount, currentStatement,
+        go, load, setPeriod, shiftCurrentPeriod, resetPeriod,
         addImportFiles, removeImportFile, setImportFileKind, reuploadImportFile,
         getImportFileRange, setImportFileRange,
         setImportFileAccount, analyzeImport, confirmImportAccounts,
@@ -981,6 +934,6 @@ export const useReconciliationWorkspaceStore = defineStore('reconciliationWorksp
         setAnchor, previewOpening, confirmOpening, applyBase,
         loadUndoPreview, undoBatch, reopenBatch,
         storeValues, changePlan, addPlan, setPlanNote, assign, setAlloc,
-        bindBroker, removeRule, toggleSuggestion, clearFilters,
+        bindBroker, removeRule, toggleSuggestion,
     };
 });

@@ -101,7 +101,7 @@ async function preview(token, batchId, rev) {
 }
 
 async function rowsCount(token) {
-    return (await ok('GET', 'reconciliation/rows.json', { token })).rows.length;
+    return (await ok('GET', 'reconciliation/rows.json?period=2026-12', { token })).rows.length;
 }
 
 function csv(day, description, amount) {

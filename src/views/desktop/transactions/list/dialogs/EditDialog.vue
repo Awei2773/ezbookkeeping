@@ -96,6 +96,9 @@
                         <v-tab value="pictures" :disabled="mode !== TransactionEditPageMode.Add && mode !== TransactionEditPageMode.Edit && (!transaction.pictures || !transaction.pictures.length)" v-if="type === TransactionEditPageType.Transaction && isTransactionPicturesEnabled()">
                             <span>{{ tt('Pictures') }}</span>
                         </v-tab>
+                        <v-tab value="reconciliation" v-if="type === TransactionEditPageType.Transaction && hasReconciliationEvidence">
+                            <span>{{ tt('Multi-source Evidence') }}</span>
+                        </v-tab>
                     </v-tabs>
                 </div>
             </template>
@@ -419,6 +422,45 @@
                             </v-col>
                         </v-row>
                     </v-window-item>
+                    <v-window-item value="reconciliation">
+                        <div class="pa-4">
+                            <div v-for="e in reconciliationEvidence" :key="e.eventId + '|' + e.batchId" class="mb-4">
+                                <div class="text-subtitle-2 font-weight-medium mb-2">{{ e.name }}</div>
+                                <div class="d-flex justify-space-between py-1">
+                                    <span class="text-medium-emphasis">{{ tt('Source Type') }}</span>
+                                    <span>{{ tt(evidenceSourceLabelKey(e.sourceKind)) }}</span>
+                                </div>
+                                <div class="d-flex justify-space-between py-1">
+                                    <span class="text-medium-emphasis">{{ tt('Source Account') }}</span>
+                                    <span>{{ e.accountName }}</span>
+                                </div>
+                                <div class="d-flex justify-space-between py-1">
+                                    <span class="text-medium-emphasis">{{ tt('Source Batch') }}</span>
+                                    <span>#{{ e.batchSeq }}</span>
+                                </div>
+                                <div class="d-flex justify-space-between py-1" v-if="e.fileNames.length > 0">
+                                    <span class="text-medium-emphasis">{{ tt('Source Files') }}</span>
+                                    <span class="text-right">{{ e.fileNames.join('、') }}</span>
+                                </div>
+                                <div class="d-flex justify-space-between py-1">
+                                    <span class="text-medium-emphasis">{{ tt('Verification Status') }}</span>
+                                    <span>{{ tt('Voucher Linked') }}</span>
+                                </div>
+                                <div class="d-flex justify-space-between py-1" v-if="e.externalId">
+                                    <span class="text-medium-emphasis">{{ tt('External Reference') }}</span>
+                                    <span>{{ e.externalId }}</span>
+                                </div>
+                                <div class="d-flex justify-space-between py-1" v-if="e.relatedTransactionIds.length > 1">
+                                    <span class="text-medium-emphasis">{{ tt('Related Transactions') }}</span>
+                                    <span>{{ e.relatedTransactionIds.length }}</span>
+                                </div>
+                                <div class="d-flex justify-space-between py-1">
+                                    <span class="text-medium-emphasis">{{ tt('Reconciliation Group') }}</span>
+                                    <span>{{ evidenceGroupLabel(e.group) }}</span>
+                                </div>
+                            </div>
+                        </div>
+                    </v-window-item>
                 </v-window>
             </template>
 
@@ -561,6 +603,10 @@ import {
 } from '@/lib/map/index.ts';
 import { compressJpgImageByQuality } from '@/lib/ui/common.ts';
 import logger from '@/lib/logger.ts';
+import services from '@/lib/services.ts';
+import { evidenceSourceLabelKey } from '@/lib/reconciliationWorkspace.ts';
+
+import type { WorkspaceTransactionEvidence } from '@/models/reconciliationWorkspace.ts';
 
 import {
     mdiMagicStaff,
@@ -675,6 +721,8 @@ let rejectFunc: ((reason?: unknown) => void) | null = null;
 const showState = ref<boolean>(false);
 const showPasteTextDialog = ref<boolean>(false);
 const activeTab = ref<string>('basicInfo');
+const reconciliationEvidence = ref<WorkspaceTransactionEvidence[]>([]);
+const reconciliationEvidenceLoading = ref<boolean>(false);
 const initTransaction = ref<Transaction | null>(null);
 const initTemplate = ref<TransactionTemplate | null>(null);
 const originalTransactionEditable = ref<boolean>(false);
@@ -696,6 +744,8 @@ const sourceAmountColor = computed<string | undefined>(() => {
 
     return undefined;
 });
+
+const hasReconciliationEvidence = computed<boolean>(() => reconciliationEvidence.value.length > 0);
 
 const isTransactionModified = computed<boolean>(() => {
     if (mode.value === TransactionEditPageMode.Add) {
@@ -721,11 +771,47 @@ const isTransactionModified = computed<boolean>(() => {
     }
 });
 
+function loadReconciliationEvidence(transactionId: string): void {
+    reconciliationEvidence.value = [];
+    reconciliationEvidenceLoading.value = true;
+    services.getReconciliationTransactionEvidence(transactionId).then((reply) => {
+        if (editId.value !== transactionId) {
+            return;
+        }
+        reconciliationEvidence.value = reply.data?.success && reply.data.result ? reply.data.result.evidence : [];
+    }).catch(() => {
+        if (editId.value === transactionId) {
+            reconciliationEvidence.value = [];
+        }
+    }).finally(() => {
+        if (editId.value === transactionId) {
+            reconciliationEvidenceLoading.value = false;
+        }
+    });
+}
+
+function evidenceGroupLabel(group: string): string {
+    switch (group) {
+        case 'new':
+            return tt('New');
+        case 'merge':
+            return tt('Evidence Added');
+        case 'question':
+            return tt('Pending Review');
+        case 'ignore':
+            return tt('Ignored');
+        default:
+            return group;
+    }
+}
+
 function open(options: TransactionEditOptions): Promise<TransactionEditResponse | undefined> {
     addByTemplateId.value = null;
     duplicateFromId.value = null;
     showState.value = true;
     activeTab.value = 'basicInfo';
+    reconciliationEvidence.value = [];
+    reconciliationEvidenceLoading.value = false;
     loading.value = true;
     submitting.value = false;
     submitted.value = false;
@@ -756,6 +842,7 @@ function open(options: TransactionEditOptions): Promise<TransactionEditResponse 
             editId.value = options.id;
 
             promises.push(transactionsStore.getTransaction({ transactionId: editId.value }));
+            loadReconciliationEvidence(options.id);
         } else {
             mode.value = TransactionEditPageMode.Add;
             editId.value = null;
@@ -1053,6 +1140,8 @@ function duplicate(withTime?: boolean, withGeoLocation?: boolean): void {
     clientSessionId.value = generateRandomUUID();
     submitted.value = false;
     activeTab.value = 'basicInfo';
+    reconciliationEvidence.value = [];
+    reconciliationEvidenceLoading.value = false;
     transaction.value.id = '';
 
     if (!withTime) {
