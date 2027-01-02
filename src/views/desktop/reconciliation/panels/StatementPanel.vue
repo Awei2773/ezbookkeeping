@@ -8,6 +8,7 @@
                     <span v-if="st.isLiability"> / {{ tt('Positive Amounts Are Debt') }}</span>
                 </div>
             </div>
+            <period-selector />
             <v-spacer />
             <v-btn variant="text" @click="store.go('accounts')">{{ tt('Back To Accounts') }}</v-btn>
         </div>
@@ -188,6 +189,7 @@ import {
 } from '@/lib/reconciliationWorkspace.ts';
 import type { WorkspaceOpeningPreview, WorkspaceRow } from '@/models/reconciliationWorkspace.ts';
 import CoverageTrack from '../CoverageTrack.vue';
+import PeriodSelector from '../PeriodSelector.vue';
 
 const { tt } = useI18n();
 const store = useReconciliationWorkspaceStore();

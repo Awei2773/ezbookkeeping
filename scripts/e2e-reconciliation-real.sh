@@ -107,3 +107,4 @@ curl -fsS -m 2 "http://127.0.0.1:$APP_PORT/desktop.html" >/dev/null
 
 E2E_APP_URL="http://127.0.0.1:$APP_PORT" node tests/e2e/reconciliation-real.mjs
 E2E_APP_URL="http://127.0.0.1:$APP_PORT" node tests/e2e/reconciliation-real-errors.mjs
+E2E_APP_URL="http://127.0.0.1:$APP_PORT" node tests/e2e/reconciliation-review-center-layout.mjs

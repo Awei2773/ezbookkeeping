@@ -262,6 +262,19 @@ func (a *ReconciliationApi) ReviewHandler(c *core.WebContext) (any, *errs.Error)
 	return core.O{"review": review}, nil
 }
 
+// ReviewDetailHandler returns one pending review event with candidate choices.
+func (a *ReconciliationApi) ReviewDetailHandler(c *core.WebContext) (any, *errs.Error) {
+	var query models.ReconciliationReviewDetailQuery
+	if err := c.ShouldBindQuery(&query); err != nil {
+		return nil, errs.NewIncompleteOrIncorrectSubmissionError(err)
+	}
+	detail, err := a.service.GetWorkspaceReviewDetail(c, c.GetCurrentUid(), query.EventId)
+	if err != nil {
+		return nil, reconciliationError(err)
+	}
+	return core.O{"detail": detail}, nil
+}
+
 // AccountsHandler returns account workspace views.
 func (a *ReconciliationApi) AccountsHandler(c *core.WebContext) (any, *errs.Error) {
 	var query models.ReconciliationWorkspacePeriodQuery
@@ -341,6 +354,19 @@ func (a *ReconciliationApi) ResolveEventHandler(c *core.WebContext) (any, *errs.
 		return nil, errs.NewIncompleteOrIncorrectSubmissionError(err)
 	}
 	ok, err := a.service.ResolveEvent(c, c.GetCurrentUid(), &req)
+	if err != nil {
+		return nil, reconciliationError(err)
+	}
+	return ok, nil
+}
+
+// DecideReviewEventHandler applies an explicit adjudication to a pending question event.
+func (a *ReconciliationApi) DecideReviewEventHandler(c *core.WebContext) (any, *errs.Error) {
+	var req models.ReconciliationReviewDecideRequest
+	if err := c.ShouldBindJSON(&req); err != nil {
+		return nil, errs.NewIncompleteOrIncorrectSubmissionError(err)
+	}
+	ok, err := a.service.DecideReviewEvent(c, c.GetCurrentUid(), &req)
 	if err != nil {
 		return nil, reconciliationError(err)
 	}

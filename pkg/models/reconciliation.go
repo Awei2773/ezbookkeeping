@@ -230,6 +230,7 @@ type ReconciliationReviewItem struct {
 	Diff            int64  `xorm:"NOT NULL"`
 	TransactionId   int64  `xorm:"NOT NULL"`
 	Pending         bool   `xorm:"NOT NULL"`
+	Held            bool   `xorm:"NOT NULL DEFAULT 0"`
 	Decision        string `xorm:"VARCHAR(16)"`
 	CreatedUnixTime int64
 	UpdatedUnixTime int64
@@ -345,6 +346,29 @@ type ReconciliationResolveEventRequest struct {
 	EventId    string `json:"eventId"`
 	EventIndex *int   `json:"eventIndex"`
 	Action     string `json:"action" binding:"required"`
+}
+
+// ReconciliationReviewComponentRequest represents one operator-confirmed
+// funding component for an unresolved event.
+type ReconciliationReviewComponentRequest struct {
+	AccountId    string `json:"accountId" binding:"required"`
+	SourceAmount int64  `json:"sourceAmount"`
+}
+
+// ReconciliationReviewDecideRequest represents an explicit decision on a
+// question event in the pending review center.
+type ReconciliationReviewDecideRequest struct {
+	RequestId   string                                  `json:"requestId" binding:"required"`
+	EventId     string                                  `json:"eventId" binding:"required"`
+	Action      string                                  `json:"action" binding:"required"`
+	CandidateId string                                  `json:"candidateId"`
+	AccountId   string                                  `json:"accountId"`
+	Components  []*ReconciliationReviewComponentRequest `json:"components"`
+}
+
+// ReconciliationReviewDetailQuery represents the event detail query.
+type ReconciliationReviewDetailQuery struct {
+	EventId string `form:"eventId"`
 }
 
 // ReconciliationCategoryRequest represents category edit parameters.
@@ -717,16 +741,81 @@ type ReconciliationWorkspaceReviewTodo struct {
 	Index           int    `json:"index"`
 	EventId         string `json:"eventId"`
 	Name            string `json:"name"`
+	Description     string `json:"description"`
+	Reason          string `json:"reason"`
+	ReasonKey       string `json:"reasonKey"`
+	Kind            string `json:"kind"`
+	Source          string `json:"source"`
+	SourceLabel     string `json:"sourceLabel"`
+	AccountId       string `json:"accountId"`
+	AccountName     string `json:"accountName"`
+	Amount          int64  `json:"amount"`
+	BookDay         string `json:"bookDay"`
+	BatchId         string `json:"batchId"`
+	BatchSeq        int    `json:"batchSeq"`
+	PreviewRev      int32  `json:"previewRev"`
+	EventIndex      int    `json:"eventIndex"`
+	IsRefund        bool   `json:"isRefund"`
+	Held            bool   `json:"held"`
 	DependsOn       int    `json:"dependsOn"`
 	WaitingOriginal bool   `json:"waitingOriginal"`
 	Failed          bool   `json:"failed"`
 	CanResume       bool   `json:"canResume"`
 }
 
+// ReconciliationWorkspaceReviewCandidate represents one original event/order
+// that can be selected to resolve a pending question.
+type ReconciliationWorkspaceReviewCandidate struct {
+	Id              string   `json:"id"`
+	EventId         string   `json:"eventId"`
+	TransactionId   string   `json:"transactionId,omitempty"`
+	Kind            string   `json:"kind"`
+	Name            string   `json:"name"`
+	Description     string   `json:"description,omitempty"`
+	BookDay         string   `json:"bookDay"`
+	Amount          int64    `json:"amount"`
+	ComponentAmount int64    `json:"componentAmount,omitempty"`
+	Source          string   `json:"source"`
+	SourceLabel     string   `json:"sourceLabel"`
+	AccountId       string   `json:"accountId"`
+	AccountName     string   `json:"accountName"`
+	Posted          bool     `json:"posted"`
+	Status          string   `json:"status,omitempty"`
+	MatchTags       []string `json:"matchTags,omitempty"`
+}
+
+// ReconciliationWorkspaceReviewAccountOption represents an account choice
+// offered in the review detail panel.
+type ReconciliationWorkspaceReviewAccountOption struct {
+	AccountId string `json:"accountId"`
+	Name      string `json:"name"`
+	Kind      string `json:"kind"`
+	Suggested bool   `json:"suggested"`
+}
+
+// ReconciliationWorkspaceReviewDetail represents the pending review detail payload.
+type ReconciliationWorkspaceReviewDetail struct {
+	Event           *ReconciliationWorkspaceReviewTodo            `json:"event"`
+	ResolutionKind  string                                        `json:"resolutionKind"`
+	Actions         []string                                      `json:"actions"`
+	BatchSeq        int                                           `json:"batchSeq"`
+	PreviewRev      int32                                         `json:"previewRev"`
+	FileNames       []string                                      `json:"fileNames"`
+	TransactionType string                                        `json:"transactionType,omitempty"`
+	ExternalId      string                                        `json:"externalId,omitempty"`
+	Currency        string                                        `json:"currency,omitempty"`
+	Status          string                                        `json:"status,omitempty"`
+	Category        string                                        `json:"category,omitempty"`
+	Candidates      []*ReconciliationWorkspaceReviewCandidate     `json:"candidates"`
+	AccountOptions  []*ReconciliationWorkspaceReviewAccountOption `json:"accountOptions"`
+	Components      []*ReconciliationPreviewComponent             `json:"components"`
+}
+
 // ReconciliationWorkspaceReviewUncategorized represents a transaction without category.
 type ReconciliationWorkspaceReviewUncategorized struct {
 	Id          string `json:"id"`
 	Date        int    `json:"date"`
+	DateText    string `json:"dateText"`
 	Title       string `json:"title"`
 	AccountName string `json:"accountName"`
 	Amount      int64  `json:"amount"`

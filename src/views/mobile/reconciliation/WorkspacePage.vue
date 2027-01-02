@@ -89,7 +89,7 @@
                             {{ tt('Amount Differences') }} ({{ review.conflict.pending ? 1 : 0 }})
                         </f7-button>
                         <f7-button :active="reviewTab === 1" @click="reviewTab = 1">
-                            {{ tt('To Process') }} ({{ review.todo.length }})
+                            {{ tt('To Process') }} ({{ activeTodos.length }})
                         </f7-button>
                         <f7-button :active="reviewTab === 2" @click="reviewTab = 2">
                             {{ tt('Uncategorized') }} ({{ review.uncategorized.length }})
@@ -127,16 +127,30 @@
                 </template>
 
                 <template v-if="reviewTab === 1">
-                    <f7-list strong inset dividers v-if="review.todo.length > 0">
-                        <f7-list-item v-for="t in review.todo" :key="t.eventId" :title="t.name"
-                                      :subtitle="t.waitingOriginal ? tt('Waiting For Original Entry') : (t.failed ? tt('Retry Whole Order') : '')">
+                    <f7-list strong inset dividers v-if="activeTodos.length > 0">
+                        <f7-list-item v-for="t in activeTodos" :key="t.eventId" :title="t.name"
+                                      :subtitle="`${t.bookDay || '—'} · ${t.sourceLabel}${t.accountName ? ' · ' + t.accountName : ''}`"
+                                      :text="t.kind === 'question' ? reasonLabel(t.reasonKey) : (t.held ? tt('Held') : '')">
                             <template #after>
-                                <f7-button small round :disabled="!t.canResume || store.loading"
-                                           @click="resume(t)">{{ t.waitingOriginal ? tt('Waiting For Original Entry') : (t.failed ? tt('Retry Whole Order') : tt('Confirm Entry')) }}</f7-button>
+                                <div class="review-mobile-after">
+                                    <span :class="t.amount > 0 ? 'recon-positive' : 'recon-negative'">{{ formatSigned(t.amount) }}</span>
+                                    <f7-button v-if="t.kind === 'question'" small round @click="openReviewDetail(t)">{{ tt('Details') }}</f7-button>
+                                    <f7-button v-else small round :disabled="!t.canResume || store.loading" @click="resume(t)">{{ tt('Confirm Entry') }}</f7-button>
+                                </div>
                             </template>
                         </f7-list-item>
                     </f7-list>
                     <f7-block strong inset v-else>{{ tt('No Unfinished Events') }}</f7-block>
+                    <template v-if="heldTodos.length > 0">
+                        <f7-block-title>{{ tt('Held') }} ({{ heldTodos.length }})</f7-block-title>
+                        <f7-list strong inset dividers>
+                            <f7-list-item v-for="t in heldTodos" :key="t.eventId" :title="t.name"
+                                          :subtitle="`${t.bookDay || '—'} · ${t.sourceLabel}${t.accountName ? ' · ' + t.accountName : ''}`"
+                                          :after="formatSigned(t.amount)" link="#" @click="openReviewDetail(t)">
+                                <template #text><span class="recon-hint">{{ tt('Held') }}</span></template>
+                            </f7-list-item>
+                        </f7-list>
+                    </template>
                     <f7-block v-if="hasFailed">
                         <f7-button fill round :class="{ 'disabled': store.loading }" @click="retryAll">{{ tt('Retry All Failed Items') }}</f7-button>
                     </f7-block>
@@ -177,11 +191,103 @@
                 </f7-list>
             </f7-page>
         </f7-popup>
+
+        <f7-popup push swipe-to-close :opened="reviewDetailOpen" @popup:closed="closeReviewDetail">
+            <f7-page>
+                <f7-navbar>
+                    <div class="swipe-handler"></div>
+                    <f7-nav-left>
+                        <f7-link @click="closeReviewDetail">{{ tt('Close') }}</f7-link>
+                    </f7-nav-left>
+                    <f7-nav-title>{{ tt('Pending Event') }}</f7-nav-title>
+                </f7-navbar>
+                <template v-if="reviewDetail">
+                    <f7-block strong inset>
+                        <div class="review-mobile-detail-title">{{ reviewDetail.event.name }}</div>
+                        <div class="review-mobile-detail-amount" :class="{ 'recon-positive': reviewDetail.event.amount > 0 }">
+                            {{ formatSigned(reviewDetail.event.amount) }}
+                        </div>
+                        <div class="recon-hint">{{ reviewDetail.event.bookDay }} · {{ reviewDetail.event.sourceLabel }} · {{ reviewDetail.event.accountName }}</div>
+                        <div class="recon-hint" v-if="reviewDetail.event.description">{{ reviewDetail.event.description }}</div>
+                        <div class="recon-hint">{{ reviewDetail.event.reason }}</div>
+                        <div class="recon-hint" v-if="reviewDetail.fileNames?.length">{{ tt('Bill File') }}: {{ reviewDetail.fileNames.join('、') }}</div>
+                        <div class="recon-hint" v-if="reviewDetail.status">{{ tt('Status') }}: {{ reviewDetail.status }}</div>
+                    </f7-block>
+
+                    <template v-if="reviewDetail.candidates?.length">
+                        <f7-block-title>{{ candidateSectionTitle }}</f7-block-title>
+                        <f7-list strong inset dividers>
+                            <f7-list-item v-for="c in reviewDetail.candidates" :key="c.id" link="#"
+                                          :title="c.name"
+                                          :subtitle="`${c.bookDay} · ${c.sourceLabel} · ${c.accountName}`"
+                                          :text="`${c.posted ? tt('Posted') : tt('Not Posted')}${c.description ? ' · ' + c.description : ''}`"
+                                          :after="formatSigned(c.amount)"
+                                          @click="selectedCandidate = c.id">
+                                <template #media>
+                                    <span class="review-mobile-radio">{{ selectedCandidate === c.id ? '●' : '○' }}</span>
+                                </template>
+                            </f7-list-item>
+                        </f7-list>
+                    </template>
+
+                    <template v-if="reviewDetail.resolutionKind === 'investment' && reviewDetail.accountOptions?.length">
+                        <f7-block-title>{{ tt('Select Investment Account') }}</f7-block-title>
+                        <f7-list strong inset dividers>
+                            <f7-list-item v-for="a in reviewDetail.accountOptions" :key="a.accountId" link="#"
+                                          :title="a.name"
+                                          :after="selectedAccount === a.accountId ? tt('Selected') : ''"
+                                          @click="selectedAccount = a.accountId">
+                                <template #media>
+                                    <span class="review-mobile-radio">{{ selectedAccount === a.accountId ? '●' : '○' }}</span>
+                                </template>
+                            </f7-list-item>
+                        </f7-list>
+                    </template>
+
+                    <template v-if="reviewDetail.resolutionKind === 'component' && reviewDetail.accountOptions?.length">
+                        <f7-block-title>{{ tt('Funding Components') }}</f7-block-title>
+                        <f7-block strong inset>
+                            <div class="review-mobile-component" v-for="(row, index) in componentRows" :key="index">
+                                <select v-model="row.accountId" class="review-mobile-select">
+                                    <option v-for="a in reviewDetail.accountOptions" :key="a.accountId" :value="a.accountId">{{ a.name }}</option>
+                                </select>
+                                <input v-model="row.amount" class="review-mobile-amount" type="number" min="0" step="0.01" />
+                                <f7-link @click="removeComponentRow(index)" :class="{ 'disabled': componentRows.length <= 1 }">{{ tt('Remove') }}</f7-link>
+                            </div>
+                            <f7-button small outline @click="addComponentRow">{{ tt('Add Component') }}</f7-button>
+                            <div class="recon-hint margin-top-half">
+                                {{ tt('Component Total') }} {{ formatMoney(componentTotal) }} / {{ formatMoney(componentTarget) }}
+                            </div>
+                        </f7-block>
+                    </template>
+
+                    <f7-block strong inset class="review-mobile-actions">
+                        <f7-button v-if="reviewDetail.actions.includes('hold') && !reviewDetail.event.held" fill round
+                                   :class="{ 'disabled': store.loading || store.reviewActionLoading }"
+                                   @click="doDecision('hold')">{{ tt('Hold') }}</f7-button>
+                        <f7-button v-if="reviewDetail.actions.includes('unhold')" fill round
+                                   :class="{ 'disabled': store.loading || store.reviewActionLoading }"
+                                   @click="doDecision('unhold')">{{ tt('Unhold') }}</f7-button>
+                        <f7-button v-if="reviewDetail.actions.includes('independent')" outline round
+                                   :class="{ 'disabled': store.loading || store.reviewActionLoading || (reviewDetail.resolutionKind === 'component' && !componentValid) }"
+                                   @click="doDecision('independent')">{{ reviewDetail.resolutionKind === 'component' ? tt('Split Entry') : tt('Independent Entry') }}</f7-button>
+                        <f7-button v-if="reviewDetail.actions.includes('transfer')" fill round
+                                   :class="{ 'disabled': store.loading || store.reviewActionLoading || !selectedAccount }"
+                                   @click="doDecision('transfer')">{{ tt('Confirm Transfer') }}</f7-button>
+                        <f7-button v-if="reviewDetail.actions.includes('merge')" fill round
+                                   :class="{ 'disabled': store.loading || store.reviewActionLoading || !selectedCandidate }"
+                                   @click="doDecision('merge')">
+                            {{ reviewDetail.resolutionKind === 'platformEvidence' ? tt('Merge To Selected Order') : tt('Merge To Selected Entry') }}
+                        </f7-button>
+                    </f7-block>
+                </template>
+            </f7-page>
+        </f7-popup>
     </f7-page>
 </template>
 
 <script setup lang="ts">
-import { computed, ref } from 'vue';
+import { computed, ref, watch } from 'vue';
 import type { Router } from 'framework7/types';
 
 import { useI18n } from '@/locales/helpers.ts';
@@ -193,7 +299,7 @@ import {
     formatMoney,
     formatSigned,
 } from '@/lib/reconciliationWorkspace.ts';
-import type { WorkspaceReviewTodo, WorkspaceReviewUncategorized } from '@/models/reconciliationWorkspace.ts';
+import type { WorkspaceReviewAction, WorkspaceReviewTodo, WorkspaceReviewUncategorized } from '@/models/reconciliationWorkspace.ts';
 
 const props = defineProps<{
     f7route: Router.Route;
@@ -210,6 +316,10 @@ const tab = ref<Tab>('overview');
 const reviewTab = ref<number>(0);
 const categoryOpen = ref<boolean>(false);
 const categoryRow = ref<WorkspaceReviewUncategorized | null>(null);
+const reviewDetailOpen = ref<boolean>(false);
+const selectedCandidate = ref<string>('');
+const selectedAccount = ref<string>('');
+const componentRows = ref<{ accountId: string; amount: string }[]>([]);
 
 const view = computed(() => store.view);
 const review = computed(() => view.value?.review ?? {
@@ -229,6 +339,20 @@ const assets = computed(() => view.value?.home.assets ?? {
 const todoCount = computed<number>(() => view.value?.home.todoCount ?? 0);
 const sortedRows = computed(() => (view.value?.rows ?? []).slice().reverse());
 const hasFailed = computed<boolean>(() => view.value?.review.todo.some((t) => t.failed) ?? false);
+const activeTodos = computed(() => review.value.todo.filter((t) => !t.held));
+const heldTodos = computed(() => review.value.todo.filter((t) => t.held));
+const reviewDetail = computed(() => store.reviewDetail);
+const componentTarget = computed(() => Math.abs(reviewDetail.value?.event.amount ?? 0));
+const componentTotal = computed(() => componentRows.value.reduce((sum, row) => sum + toCents(row.amount), 0));
+const componentValid = computed(() => componentRows.value.length > 0
+    && componentRows.value.every((row) => !!row.accountId && toCents(row.amount) > 0)
+    && componentTotal.value === componentTarget.value);
+const candidateSectionTitle = computed(() => {
+    if (reviewDetail.value?.resolutionKind === 'platformEvidence') {
+        return tt('Candidate Platform Orders');
+    }
+    return tt('Candidate Original Entries');
+});
 
 function onPageAfterIn(): void {
     const queryTab = props.f7route.query ? props.f7route.query['tab'] : undefined;
@@ -277,6 +401,101 @@ function retryAll(): void {
     });
 }
 
+function toCents(value: string | number): number {
+    const numberValue = Number(value);
+    if (!Number.isFinite(numberValue)) {
+        return 0;
+    }
+    return Math.round(numberValue * 100);
+}
+
+function centsToInput(cents: number): string {
+    return (Math.abs(cents) / 100).toFixed(2);
+}
+
+function reasonLabelKey(key: string): string {
+    switch (key) {
+        case 'investment-account':
+            return 'Review Reason Investment Account';
+        case 'refund-multiple':
+            return 'Review Reason Refund Multiple';
+        case 'component-multiple':
+            return 'Review Reason Component Multiple';
+        case 'refund-missing':
+            return 'Review Reason Refund Missing';
+        case 'component-missing':
+            return 'Review Reason Component Missing';
+        default:
+            return 'Review Reason Other';
+    }
+}
+
+function reasonLabel(key: string): string {
+    return tt(reasonLabelKey(key));
+}
+
+function openReviewDetail(item: WorkspaceReviewTodo): void {
+    reviewDetailOpen.value = true;
+    store.openReviewDetail(item.eventId).then(() => {
+        if (!store.reviewDetail) {
+            reviewDetailOpen.value = false;
+            showError(store.errorMessage || undefined);
+        }
+    });
+}
+
+function closeReviewDetail(): void {
+    reviewDetailOpen.value = false;
+    store.closeReviewDetail();
+}
+
+function doDecision(action: WorkspaceReviewAction): void {
+    const value = reviewDetail.value;
+    if (!value) {
+        return;
+    }
+    let request: { action: WorkspaceReviewAction; candidateId?: string; accountId?: string; components?: { accountId: string; sourceAmount: number }[] } = { action };
+    if (action === 'merge') {
+        if (!selectedCandidate.value) {
+            return;
+        }
+        request = { action, candidateId: selectedCandidate.value };
+    } else if (action === 'transfer') {
+        if (!selectedAccount.value) {
+            return;
+        }
+        request = { action, accountId: selectedAccount.value };
+    } else if (action === 'independent' && value.resolutionKind === 'component') {
+        if (!componentValid.value) {
+            return;
+        }
+        const sign = value.event.amount < 0 ? -1 : 1;
+        request = {
+            action,
+            components: componentRows.value.map((row) => ({
+                accountId: row.accountId,
+                sourceAmount: toCents(row.amount) * sign,
+            })),
+        };
+    }
+    store.decideReview(request).then((result) => {
+        if (!result.ok) {
+            showError(result.error);
+        }
+    });
+}
+
+function addComponentRow(): void {
+    const accountId = reviewDetail.value?.accountOptions[0]?.accountId || '';
+    componentRows.value.push({ accountId, amount: '' });
+}
+
+function removeComponentRow(index: number): void {
+    if (componentRows.value.length > 1) {
+        componentRows.value.splice(index, 1);
+    }
+}
+
 function openCategory(row: WorkspaceReviewUncategorized): void {
     categoryRow.value = row;
     categoryOpen.value = true;
@@ -295,6 +514,35 @@ function chooseCategory(category: string): void {
         categoryOpen.value = false;
     });
 }
+
+watch(() => store.reviewDetail, (value) => {
+    if (!value) {
+        selectedCandidate.value = '';
+        selectedAccount.value = '';
+        componentRows.value = [];
+        reviewDetailOpen.value = false;
+        return;
+    }
+    selectedCandidate.value = value.candidates?.[0]?.id || '';
+    const suggestedAccount = value.accountOptions?.find((a) => a.suggested) || value.accountOptions?.[0];
+    selectedAccount.value = suggestedAccount?.accountId || '';
+    if (value.resolutionKind === 'component') {
+        if (value.components?.length) {
+            componentRows.value = value.components.map((component) => ({
+                accountId: component.accountId,
+                amount: centsToInput(component.sourceAmount),
+            }));
+        } else {
+            const defaultAccount = value.accountOptions?.find((a) => a.accountId === value.event.accountId) || value.accountOptions?.[0];
+            componentRows.value = [{
+                accountId: defaultAccount?.accountId || '',
+                amount: centsToInput(value.event.amount),
+            }];
+        }
+    } else {
+        componentRows.value = [];
+    }
+});
 </script>
 
 <style scoped>
@@ -355,5 +603,54 @@ function chooseCategory(category: string): void {
 
 .recon-negative {
     color: var(--f7-color-red, #c62828);
+}
+
+.review-mobile-after {
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 4px;
+}
+
+.review-mobile-detail-title {
+    font-size: 18px;
+    font-weight: 600;
+    margin-bottom: 4px;
+}
+
+.review-mobile-detail-amount {
+    font-size: 20px;
+    font-weight: 700;
+    margin-bottom: 6px;
+    font-variant-numeric: tabular-nums;
+}
+
+.review-mobile-radio {
+    color: var(--f7-theme-color, #c67e48);
+    font-size: 16px;
+}
+
+.review-mobile-component {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 100px auto;
+    gap: 8px;
+    align-items: center;
+    margin-bottom: 8px;
+}
+
+.review-mobile-select,
+.review-mobile-amount {
+    width: 100%;
+    padding: 6px 8px;
+    border: 1px solid rgba(54, 47, 42, .2);
+    border-radius: 6px;
+    background: #fff;
+    font-size: 13px;
+}
+
+.review-mobile-actions {
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
 }
 </style>

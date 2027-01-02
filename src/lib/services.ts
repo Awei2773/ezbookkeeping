@@ -28,7 +28,9 @@ import type {
     WorkspaceInvestView,
     WorkspaceMeta,
     WorkspaceOpeningPreview,
+    WorkspaceReviewDetail,
     WorkspaceReviewView,
+    ReconciliationReviewDecideRequest,
     WorkspaceRow,
     WorkspaceSettingsView,
     WorkspaceStatementView,
@@ -1085,6 +1087,9 @@ export default {
         const query = period ? `?period=${encodeURIComponent(period)}` : '';
         return axios.get<ApiResponse<{ review: WorkspaceReviewView }>>(`v1/reconciliation/review.json${query}`);
     },
+    getReconciliationReviewDetail: (eventId: string): ApiResponsePromise<{ detail: WorkspaceReviewDetail }> => {
+        return axios.get<ApiResponse<{ detail: WorkspaceReviewDetail }>>(`v1/reconciliation/review/detail.json?eventId=${encodeURIComponent(eventId)}`);
+    },
     getReconciliationAccounts: (period?: string): ApiResponsePromise<{ accounts: WorkspaceAccountView[] }> => {
         const query = period ? `?period=${encodeURIComponent(period)}` : '';
         return axios.get<ApiResponse<{ accounts: WorkspaceAccountView[] }>>(`v1/reconciliation/accounts.json${query}`);
@@ -1122,6 +1127,9 @@ export default {
         action: 'fix' | 'keep' | 'resume' | 'retry';
     }): ApiResponsePromise<unknown> => {
         return axios.post<ApiResponse<unknown>>('v1/reconciliation/events/resolve.json', req);
+    },
+    decideReconciliationReviewEvent: (req: ReconciliationReviewDecideRequest): ApiResponsePromise<unknown> => {
+        return axios.post<ApiResponse<unknown>>('v1/reconciliation/review/decide.json', req);
     },
     retryReconciliationReview: (): ApiResponsePromise<unknown> => {
         return axios.post<ApiResponse<unknown>>('v1/reconciliation/review/retry.json', {});

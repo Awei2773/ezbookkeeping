@@ -91,15 +91,97 @@ export interface WorkspaceReviewTodo {
     index: number;
     eventId: string;
     name: string;
+    description: string;
+    reason: string;
+    reasonKey: string;
+    kind: 'question' | 'deferred' | 'reopened';
+    source: string;
+    sourceLabel: string;
+    accountId: string;
+    accountName: string;
+    amount: number;
+    bookDay: string;
+    batchId: string;
+    batchSeq: number;
+    previewRev: number;
+    eventIndex: number;
+    isRefund: boolean;
+    held: boolean;
     dependsOn: number;
     waitingOriginal: boolean;
     failed: boolean;
     canResume: boolean;
 }
 
+export interface WorkspaceReviewCandidate {
+    id: string;
+    eventId: string;
+    transactionId?: string;
+    kind: 'refundOriginal' | 'platformOrder';
+    name: string;
+    description?: string;
+    bookDay: string;
+    amount: number;
+    componentAmount?: number;
+    source: string;
+    sourceLabel: string;
+    accountId: string;
+    accountName: string;
+    posted: boolean;
+    status?: string;
+    matchTags?: string[];
+}
+
+export interface WorkspaceReviewAccountOption {
+    accountId: string;
+    name: string;
+    kind: string;
+    suggested: boolean;
+}
+
+export interface WorkspaceReviewComponent {
+    accountId: string;
+    categoryId?: string;
+    sourceAmount: number;
+    description?: string;
+}
+
+export type WorkspaceReviewResolutionKind = 'refund' | 'investment' | 'component' | 'platformEvidence' | 'generic';
+export type WorkspaceReviewAction = 'merge' | 'independent' | 'transfer' | 'hold' | 'unhold';
+
+export interface WorkspaceReviewDetail {
+    event: WorkspaceReviewTodo;
+    resolutionKind: WorkspaceReviewResolutionKind;
+    actions: WorkspaceReviewAction[];
+    batchSeq: number;
+    previewRev: number;
+    fileNames: string[];
+    transactionType?: string;
+    externalId?: string;
+    currency?: string;
+    status?: string;
+    category?: string;
+    candidates: WorkspaceReviewCandidate[];
+    accountOptions: WorkspaceReviewAccountOption[];
+    components: WorkspaceReviewComponent[];
+}
+
+export interface ReconciliationReviewDecideRequest {
+    requestId: string;
+    eventId: string;
+    action: WorkspaceReviewAction;
+    candidateId?: string;
+    accountId?: string;
+    components?: {
+        accountId: string;
+        sourceAmount: number;
+    }[];
+}
+
 export interface WorkspaceReviewUncategorized {
     id: string;
     date: number;
+    dateText: string;
     title: string;
     accountName: string;
     amount: number;

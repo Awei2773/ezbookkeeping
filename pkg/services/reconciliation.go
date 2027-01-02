@@ -1936,7 +1936,7 @@ func (s *ReconciliationService) getCommandById(c core.Context, uid int64, comman
 	return record, nil
 }
 
-var reconciliationRequestSettingPrefixes = []string{"undo-request:", "reopen-request:", "opening-request:"}
+var reconciliationRequestSettingPrefixes = []string{"undo-request:", "reopen-request:", "opening-request:", "review-request:"}
 
 func (s *ReconciliationService) requestIdUsedByOtherOperation(c core.Context, uid int64, requestId string, currentPrefix string) (bool, error) {
 	if record, err := s.getCommandByRequestId(c, uid, requestId); err != nil {

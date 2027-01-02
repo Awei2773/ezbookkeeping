@@ -105,6 +105,21 @@ export function shiftPeriod(period: string, delta: number): string {
     return `${year}-${String(month).padStart(2, '0')}`;
 }
 
+export type PeriodPreset = 'this-month' | 'last-month' | 'custom';
+
+export function resolvePeriodPreset(period: string, naturalCurrentPeriod: string): PeriodPreset {
+    if (!period || !naturalCurrentPeriod) {
+        return 'custom';
+    }
+    if (period === naturalCurrentPeriod) {
+        return 'this-month';
+    }
+    if (period === shiftPeriod(naturalCurrentPeriod, -1)) {
+        return 'last-month';
+    }
+    return 'custom';
+}
+
 export function formatGapText(month: number, gaps: [number, number][]): string {
     return gaps
         .map(([a, b]) => `${formatDaySlash(month, a)} 至 ${formatDaySlash(month, b)}（${b - a + 1} 天）`)

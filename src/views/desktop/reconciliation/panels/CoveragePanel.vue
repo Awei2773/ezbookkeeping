@@ -5,6 +5,7 @@
                 <h1>{{ tt('Statement Coverage') }}</h1>
                 <div class="recon-muted">{{ meta.month }} {{ tt('Month') }} · {{ tt('Green Covered, Orange Uncovered') }}</div>
             </div>
+            <period-selector />
             <v-spacer />
             <v-btn variant="text" @click="store.go('accounts')">{{ tt('Back To Accounts') }}</v-btn>
         </div>
@@ -38,6 +39,7 @@ import { useI18n } from '@/locales/helpers.ts';
 import { useReconciliationWorkspaceStore } from '@/stores/reconciliationWorkspace.ts';
 import { daysInMonth, formatGapText } from '@/lib/reconciliationWorkspace.ts';
 import CoverageTrack from '../CoverageTrack.vue';
+import PeriodSelector from '../PeriodSelector.vue';
 
 const { tt } = useI18n();
 const store = useReconciliationWorkspaceStore();
