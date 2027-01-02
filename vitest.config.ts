@@ -1,4 +1,4 @@
-import { defineConfig } from 'vitest/config';
+import { configDefaults, defineConfig } from 'vitest/config';
 import vue from '@vitejs/plugin-vue';
 import path from 'node:path';
 
@@ -11,6 +11,11 @@ export default defineConfig({
     },
     test: {
         environment: 'node',
+        exclude: [
+            ...configDefaults.exclude,
+            // Vite 测试级构建配置，不是 Vitest 测试文件。
+            'vite.config.test.ts'
+        ],
         clearMocks: true,
         restoreMocks: true,
         mockReset: true,

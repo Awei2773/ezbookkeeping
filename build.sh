@@ -219,9 +219,9 @@ build_frontend() {
     echo "Building frontend files ($RELEASE_TYPE)..."
 
     if [ "$RELEASE" = "0" ]; then
-        buildUnixTime=$BUILD_UNIXTIME npm run build
+        buildUnixTime=$BUILD_UNIXTIME npm run build:release -- --confirm-release
     else
-        npm run build
+        npm run build:release -- --confirm-release
     fi
 }
 

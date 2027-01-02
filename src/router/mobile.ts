@@ -16,6 +16,9 @@ import AccountEditPage from '@/views/mobile/accounts/EditPage.vue';
 import AccountReconciliationStatementPage from '@/views/mobile/accounts/ReconciliationStatementPage.vue';
 import AccountMoveAllTransactionsPage from '@/views/mobile/accounts/MoveAllTransactionsPage.vue';
 
+import ReconciliationWorkspacePage from '@/views/mobile/reconciliation/WorkspacePage.vue';
+import ReconciliationStatementPage from '@/views/mobile/reconciliation/StatementPage.vue';
+
 import StatisticsTransactionPage from '@/views/mobile/statistics/TransactionPage.vue';
 import StatisticsSettingsPage from '@/views/mobile/statistics/SettingsPage.vue';
 
@@ -201,6 +204,16 @@ const routes: Router.RouteParameters[] = [
     {
         path: '/account/reconciliation_statements',
         async: asyncResolve(AccountReconciliationStatementPage),
+        beforeEnter: [checkLogin]
+    },
+    {
+        path: '/reconciliation',
+        async: asyncResolve(ReconciliationWorkspacePage),
+        beforeEnter: [checkLogin]
+    },
+    {
+        path: '/reconciliation/statement',
+        async: asyncResolve(ReconciliationStatementPage),
         beforeEnter: [checkLogin]
     },
     {

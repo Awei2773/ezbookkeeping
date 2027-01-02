@@ -4,6 +4,10 @@
             <f7-nav-title :title="tt('global.app.title')"></f7-nav-title>
         </f7-navbar>
 
+        <f7-list strong inset dividers class="margin-top-half">
+            <f7-list-item link="/reconciliation" :title="tt('Reconciliation Workspace')"></f7-list-item>
+        </f7-list>
+
         <overview-dashboard :layout="layout" :loading="loading" @navigate="onNavigate" />
 
         <f7-toolbar tabbar icons bottom class="main-tabbar">

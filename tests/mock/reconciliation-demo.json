@@ -1,0 +1,202 @@
+{
+  "description": "多源对账 mock 回显数据：上传任意本地文件后按本文件生成解析结果，不读取真实文件内容。",
+  "kindRoles": {
+    "savings": [0, 5, 1],
+    "wechat": [2],
+    "alipay": [3],
+    "card": [4]
+  },
+  "files": [
+    {
+      "slot": 0,
+      "kind": "savings",
+      "name": "招行储蓄卡-2024",
+      "extension": "PDF",
+      "accountId": "11",
+      "rangeStart": "2024-01-01",
+      "rangeEnd": "2024-12-31",
+      "coverageStartDay": 1,
+      "coverageEndDay": 10,
+      "template": "招行储蓄卡对账单 v3",
+      "pages": 36,
+      "count": 86,
+      "total": "-12,430.00"
+    },
+    {
+      "slot": 1,
+      "kind": "savings",
+      "name": "招行储蓄卡-2026",
+      "extension": "PDF",
+      "accountId": "11",
+      "rangeStart": "2026-01-01",
+      "rangeEnd": "2026-12-28",
+      "coverageStartDay": 21,
+      "coverageEndDay": 31,
+      "template": "招行储蓄卡对账单 v3",
+      "pages": 34,
+      "count": 79,
+      "total": "-9,880.00"
+    },
+    {
+      "slot": 2,
+      "kind": "wechat",
+      "name": "微信支付-2024-2026",
+      "extension": "XLSX",
+      "accountId": "12",
+      "rangeStart": "2024-01-01",
+      "rangeEnd": "2026-12-28",
+      "coverageStartDay": 1,
+      "coverageEndDay": 31,
+      "template": "微信支付账单 XLSX",
+      "pages": 1,
+      "count": 312,
+      "total": "-8,640.00"
+    },
+    {
+      "slot": 3,
+      "kind": "alipay",
+      "name": "支付宝-2024-2026",
+      "extension": "CSV",
+      "accountId": "14",
+      "rangeStart": "2024-01-01",
+      "rangeEnd": "2026-12-28",
+      "coverageStartDay": 1,
+      "coverageEndDay": 31,
+      "template": "支付宝账单 CSV",
+      "pages": 1,
+      "count": 208,
+      "total": "-5,730.00"
+    },
+    {
+      "slot": 4,
+      "kind": "card",
+      "name": "招行信用卡-2024-2026",
+      "extension": "PDF",
+      "accountId": "15",
+      "rangeStart": "2024-01-01",
+      "rangeEnd": "2026-12-28",
+      "coverageStartDay": 1,
+      "coverageEndDay": 31,
+      "template": "招行信用卡对账单 v2",
+      "pages": 42,
+      "count": 136,
+      "total": "-18,960.00"
+    },
+    {
+      "slot": 5,
+      "kind": "savings",
+      "name": "招行储蓄卡-2025",
+      "extension": "PDF",
+      "accountId": "11",
+      "rangeStart": "2025-01-01",
+      "rangeEnd": "2025-12-31",
+      "coverageStartDay": 11,
+      "coverageEndDay": 20,
+      "template": "招行储蓄卡对账单 v3",
+      "pages": 35,
+      "count": 92,
+      "total": "-13,210.00"
+    }
+  ],
+  "events": [
+    {
+      "index": 0,
+      "name": "青禾百货",
+      "description": "银行卡 50 元 + 微信零钱 25 元，整单选择。",
+      "amount": -7500,
+      "date": "2026-12-06",
+      "source": "savings",
+      "accountId": "11",
+      "category": "日用",
+      "categoryId": "302"
+    },
+    {
+      "index": 1,
+      "name": "天天基金",
+      "description": "活期转入投资本金 80 元。",
+      "amount": -8000,
+      "date": "2026-12-24",
+      "source": "savings",
+      "accountId": "11",
+      "category": "投资",
+      "categoryId": "0"
+    },
+    {
+      "index": 2,
+      "name": "组合凭证",
+      "description": "",
+      "amount": 0,
+      "date": "2026-12-06",
+      "source": "wechat",
+      "accountId": "12",
+      "category": "",
+      "categoryId": "302"
+    },
+    {
+      "index": 3,
+      "name": "巷口面馆",
+      "description": "保留 22 元手记和原备注，仅补证。",
+      "amount": -2200,
+      "date": "2026-12-04",
+      "source": "alipay",
+      "accountId": "14",
+      "category": "餐饮",
+      "categoryId": "301"
+    },
+    {
+      "index": 4,
+      "name": "远行车票",
+      "description": "信用卡消费 140 元。",
+      "amount": -14000,
+      "date": "2026-12-09",
+      "source": "card",
+      "accountId": "15",
+      "category": "出行",
+      "categoryId": "305"
+    },
+    {
+      "index": 5,
+      "name": "青禾百货退款",
+      "description": "原路退款 20 元。",
+      "amount": 2000,
+      "date": "2026-12-14",
+      "source": "savings",
+      "accountId": "11",
+      "category": "日用",
+      "categoryId": "302"
+    },
+    {
+      "index": 6,
+      "name": "车票退款",
+      "description": "冲减车票消费 50 元。",
+      "amount": 5000,
+      "date": "2026-12-19",
+      "source": "card",
+      "accountId": "15",
+      "category": "出行",
+      "categoryId": "305"
+    },
+    {
+      "index": 7,
+      "name": "山间书店",
+      "description": "手记 16 元，账单 18 元。原账保留。",
+      "amount": -1800,
+      "date": "2026-12-08",
+      "source": "alipay",
+      "accountId": "14",
+      "category": "学习",
+      "categoryId": "304"
+    },
+    {
+      "index": 8,
+      "name": "关闭订单",
+      "description": "未支付，无资金变化。",
+      "amount": 0,
+      "date": "2026-12-12",
+      "source": "wechat",
+      "accountId": "12",
+      "category": "",
+      "categoryId": "0"
+    }
+  ]
+}

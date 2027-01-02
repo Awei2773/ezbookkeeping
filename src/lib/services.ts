@@ -8,6 +8,36 @@ import type {
 import type {
     VersionInfo
 } from '@/core/version.ts';
+import type {
+    ReconciliationBatchCreateResponse,
+    ReconciliationUploadRequest,
+    ReconciliationUploadResponse,
+    ReconciliationAnalyzeRequest,
+    ReconciliationAnalyzeResponse,
+    ReconciliationConfirmAccountsRequest,
+    ReconciliationPreviewResponse,
+    ReconciliationCommitRequest,
+    ReconciliationCommand,
+    ReconciliationProgressRequest,
+    ReconciliationRetryRequest
+} from '@/models/reconciliation.ts';
+import type {
+    WorkspaceAccountView,
+    WorkspaceBatchView,
+    WorkspaceCoverageView,
+    WorkspaceInvestView,
+    WorkspaceMeta,
+    WorkspaceOpeningPreview,
+    WorkspaceReviewDetail,
+    WorkspaceReviewView,
+    ReconciliationReviewDecideRequest,
+    WorkspaceRow,
+    WorkspaceSettingsView,
+    WorkspaceStatementView,
+    WorkspaceStatsView,
+    WorkspaceUndoPreview,
+    WorkspaceView,
+} from '@/models/reconciliationWorkspace.ts';
 import {
     TransactionType
 } from '@/core/transaction.ts';
@@ -993,6 +1023,190 @@ export default {
     },
     getServerVersion: (): ApiResponsePromise<VersionInfo> => {
         return axios.get<ApiResponse<VersionInfo>>('v1/systems/version.json');
+    },
+    createReconciliationBatch: (): ApiResponsePromise<ReconciliationBatchCreateResponse> => {
+        return axios.post<ApiResponse<ReconciliationBatchCreateResponse>>('v1/reconciliation/batches/create.json', {});
+    },
+    uploadReconciliationFile: (req: ReconciliationUploadRequest): ApiResponsePromise<ReconciliationUploadResponse> => {
+        // 真实后端按 multipart 接收文件；未携带 File 时（测试/旧调用）退回元数据字段。
+        return axios.postForm<ApiResponse<ReconciliationUploadResponse>>('v1/reconciliation/batches/upload.json', {
+            batchId: req.batchId,
+            fileId: req.fileId,
+            kind: req.kind,
+            name: req.name,
+            size: req.size,
+            file: req.file
+        }, {
+            timeout: DEFAULT_UPLOAD_API_TIMEOUT
+        } as ApiRequestConfig);
+    },
+    analyzeReconciliationBatch: (req: ReconciliationAnalyzeRequest): ApiResponsePromise<ReconciliationAnalyzeResponse> => {
+        return axios.post<ApiResponse<ReconciliationAnalyzeResponse>>('v1/reconciliation/batches/analyze.json', req, {
+            timeout: DEFAULT_IMPORT_API_TIMEOUT
+        } as ApiRequestConfig);
+    },
+    confirmReconciliationAccounts: (req: ReconciliationConfirmAccountsRequest): ApiResponsePromise<ReconciliationPreviewResponse> => {
+        return axios.post<ApiResponse<ReconciliationPreviewResponse>>('v1/reconciliation/batches/confirm_accounts.json', req, {
+            timeout: DEFAULT_IMPORT_API_TIMEOUT
+        } as ApiRequestConfig);
+    },
+    getReconciliationPreview: (batchId: string, previewRev: number): ApiResponsePromise<ReconciliationPreviewResponse> => {
+        return axios.get<ApiResponse<ReconciliationPreviewResponse>>(`v1/reconciliation/batches/preview.json?batchId=${batchId}&previewRev=${previewRev}`, {
+            timeout: DEFAULT_IMPORT_API_TIMEOUT
+        } as ApiRequestConfig);
+    },
+    commitReconciliationBatch: (req: ReconciliationCommitRequest): ApiResponsePromise<ReconciliationCommand> => {
+        return axios.post<ApiResponse<ReconciliationCommand>>('v1/reconciliation/batches/commit.json', req, {
+            timeout: DEFAULT_IMPORT_API_TIMEOUT
+        } as ApiRequestConfig);
+    },
+    getReconciliationProgress: (req: ReconciliationProgressRequest): ApiResponsePromise<ReconciliationCommand> => {
+        const params = req.requestId ? `requestId=${req.requestId}` : `commandId=${req.commandId}`;
+        return axios.get<ApiResponse<ReconciliationCommand>>(`v1/reconciliation/batches/progress.json?${params}`);
+    },
+    retryReconciliationBatch: (req: ReconciliationRetryRequest): ApiResponsePromise<ReconciliationCommand> => {
+        return axios.post<ApiResponse<ReconciliationCommand>>('v1/reconciliation/batches/retry.json', req);
+    },
+    getReconciliationMeta: (period?: string): ApiResponsePromise<WorkspaceMeta> => {
+        const query = period ? `?period=${encodeURIComponent(period)}` : '';
+        return axios.get<ApiResponse<WorkspaceMeta>>(`v1/reconciliation/meta.json${query}`);
+    },
+    getReconciliationOverview: (period?: string): ApiResponsePromise<{ home: WorkspaceView['home']; pending: boolean }> => {
+        const query = period ? `?period=${encodeURIComponent(period)}` : '';
+        return axios.get<ApiResponse<{ home: WorkspaceView['home']; pending: boolean }>>(`v1/reconciliation/overview.json${query}`);
+    },
+    getReconciliationRows: (period?: string): ApiResponsePromise<{ rows: WorkspaceRow[] }> => {
+        const query = period ? `?period=${encodeURIComponent(period)}` : '';
+        return axios.get<ApiResponse<{ rows: WorkspaceRow[] }>>(`v1/reconciliation/rows.json${query}`);
+    },
+    getReconciliationCoverage: (period?: string): ApiResponsePromise<{ coverage: WorkspaceCoverageView[] }> => {
+        const query = period ? `?period=${encodeURIComponent(period)}` : '';
+        return axios.get<ApiResponse<{ coverage: WorkspaceCoverageView[] }>>(`v1/reconciliation/coverage.json${query}`);
+    },
+    getReconciliationReview: (period?: string): ApiResponsePromise<{ review: WorkspaceReviewView }> => {
+        const query = period ? `?period=${encodeURIComponent(period)}` : '';
+        return axios.get<ApiResponse<{ review: WorkspaceReviewView }>>(`v1/reconciliation/review.json${query}`);
+    },
+    getReconciliationReviewDetail: (eventId: string): ApiResponsePromise<{ detail: WorkspaceReviewDetail }> => {
+        return axios.get<ApiResponse<{ detail: WorkspaceReviewDetail }>>(`v1/reconciliation/review/detail.json?eventId=${encodeURIComponent(eventId)}`);
+    },
+    getReconciliationAccounts: (period?: string): ApiResponsePromise<{ accounts: WorkspaceAccountView[] }> => {
+        const query = period ? `?period=${encodeURIComponent(period)}` : '';
+        return axios.get<ApiResponse<{ accounts: WorkspaceAccountView[] }>>(`v1/reconciliation/accounts.json${query}`);
+    },
+    getReconciliationStatementList: (period?: string): ApiResponsePromise<{ statement: WorkspaceStatementView[] }> => {
+        const query = period ? `?period=${encodeURIComponent(period)}` : '';
+        return axios.get<ApiResponse<{ statement: WorkspaceStatementView[] }>>(`v1/reconciliation/statements.json${query}`);
+    },
+    getReconciliationStats: (req: { period?: string; startPeriod?: string; endPeriod?: string } = {}): ApiResponsePromise<{ stats: WorkspaceStatsView }> => {
+        const params = new URLSearchParams();
+        if (req.period) {
+            params.set('period', req.period);
+        }
+        if (req.startPeriod) {
+            params.set('start_period', req.startPeriod);
+        }
+        if (req.endPeriod) {
+            params.set('end_period', req.endPeriod);
+        }
+        const query = params.size ? `?${params.toString()}` : '';
+        return axios.get<ApiResponse<{ stats: WorkspaceStatsView }>>(`v1/reconciliation/stats.json${query}`);
+    },
+    getReconciliationBatches: (): ApiResponsePromise<{ batches: WorkspaceBatchView[] }> => {
+        return axios.get<ApiResponse<{ batches: WorkspaceBatchView[] }>>('v1/reconciliation/batches.json');
+    },
+    getReconciliationInvest: (): ApiResponsePromise<{ invest: WorkspaceInvestView }> => {
+        return axios.get<ApiResponse<{ invest: WorkspaceInvestView }>>('v1/reconciliation/invest.json');
+    },
+    getReconciliationSettings: (): ApiResponsePromise<{ settings: WorkspaceSettingsView }> => {
+        return axios.get<ApiResponse<{ settings: WorkspaceSettingsView }>>('v1/reconciliation/settings.json');
+    },
+    resolveReconciliationEvent: (req: {
+        eventId?: string;
+        eventIndex?: number;
+        action: 'fix' | 'keep' | 'resume' | 'retry';
+    }): ApiResponsePromise<unknown> => {
+        return axios.post<ApiResponse<unknown>>('v1/reconciliation/events/resolve.json', req);
+    },
+    decideReconciliationReviewEvent: (req: ReconciliationReviewDecideRequest): ApiResponsePromise<unknown> => {
+        return axios.post<ApiResponse<unknown>>('v1/reconciliation/review/decide.json', req);
+    },
+    retryReconciliationReview: (): ApiResponsePromise<unknown> => {
+        return axios.post<ApiResponse<unknown>>('v1/reconciliation/review/retry.json', {});
+    },
+    editReconciliationTransactionCategory: (req: {
+        transactionIds: string[];
+        category: string;
+        saveRule?: boolean;
+        ruleMerchant?: string;
+    }): ApiResponsePromise<unknown> => {
+        return axios.post<ApiResponse<unknown>>('v1/reconciliation/transactions/category.json', req);
+    },
+    setReconciliationAnchor: (req: {
+        accountId: string;
+        period: string;
+        amount: string;
+    }): ApiResponsePromise<unknown> => {
+        return axios.post<ApiResponse<unknown>>('v1/reconciliation/anchors.json', req);
+    },
+    previewReconciliationOpening: (req: {
+        accountId: string;
+        period: string;
+    }): ApiResponsePromise<WorkspaceOpeningPreview> => {
+        return axios.post<ApiResponse<WorkspaceOpeningPreview>>('v1/reconciliation/statements/opening-preview.json', req);
+    },
+    confirmReconciliationOpening: (req: {
+        requestId: string;
+        accountId: string;
+        period: string;
+        previewVersion: string;
+        baseline: number;
+        reason?: string;
+    }): ApiResponsePromise<unknown> => {
+        return axios.post<ApiResponse<unknown>>('v1/reconciliation/statements/opening-confirm.json', req);
+    },
+    previewReconciliationUndo: (req: { batchSeq: number }): ApiResponsePromise<WorkspaceUndoPreview> => {
+        return axios.post<ApiResponse<WorkspaceUndoPreview>>('v1/reconciliation/batches/undo-preview.json', req);
+    },
+    undoReconciliationBatch: (req: {
+        requestId: string;
+        batchSeq: number;
+        eventIds: string[];
+    }): ApiResponsePromise<unknown> => {
+        return axios.post<ApiResponse<unknown>>('v1/reconciliation/batches/undo.json', req);
+    },
+    reopenReconciliationBatch: (req: { requestId: string; batchSeq: number }): ApiResponsePromise<unknown> => {
+        return axios.post<ApiResponse<unknown>>('v1/reconciliation/batches/reopen.json', req);
+    },
+    saveReconciliationValuations: (req: { values: (string | null)[] }): ApiResponsePromise<unknown> => {
+        return axios.post<ApiResponse<unknown>>('v1/reconciliation/invest/valuations.json', req);
+    },
+    saveReconciliationPlan: (req: {
+        mode: 'change' | 'add';
+        amount: string;
+        frequency: string;
+        product?: string;
+    }): ApiResponsePromise<unknown> => {
+        return axios.post<ApiResponse<unknown>>('v1/reconciliation/invest/plans.json', req);
+    },
+    setReconciliationPlanNote: (req: { note: string }): ApiResponsePromise<unknown> => {
+        return axios.post<ApiResponse<unknown>>('v1/reconciliation/invest/plans/note.json', req);
+    },
+    setReconciliationAllocations: (req: {
+        alloc?: number[];
+        index?: number;
+        target?: number;
+    }): ApiResponsePromise<unknown> => {
+        return axios.post<ApiResponse<unknown>>('v1/reconciliation/invest/allocations.json', req);
+    },
+    bindReconciliationBroker: (): ApiResponsePromise<unknown> => {
+        return axios.post<ApiResponse<unknown>>('v1/reconciliation/settings/binding.json', {});
+    },
+    removeReconciliationRule: (req: { merchant: string }): ApiResponsePromise<unknown> => {
+        return axios.post<ApiResponse<unknown>>('v1/reconciliation/settings/rules/remove.json', req);
+    },
+    setReconciliationSuggestion: (req: { off: boolean }): ApiResponsePromise<unknown> => {
+        return axios.post<ApiResponse<unknown>>('v1/reconciliation/settings/suggestion.json', req);
     },
     cancelRequest: (cancelableUuid: string) => {
         cancelableRequests[cancelableUuid] = true;

@@ -1,0 +1,151 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8" />
+<title>对账导入交互修改前后对比</title>
+<style>
+  * { box-sizing: border-box; }
+  body {
+    margin: 0;
+    background: #eef2f5;
+    color: #263238;
+    font-family: "Noto Sans CJK SC", "Microsoft YaHei", sans-serif;
+  }
+  .page { width: 1760px; padding: 44px 60px 64px; }
+  .board {
+    background: #fff;
+    border-radius: 18px;
+    padding: 34px 42px 40px;
+    margin-bottom: 36px;
+    box-shadow: 0 4px 20px rgba(38, 50, 56, 0.08);
+  }
+  h2 { font-size: 28px; margin: 0 0 8px; }
+  .lead { font-size: 16px; line-height: 1.65; color: #5d6b75; margin: 0 0 26px; }
+  .note {
+    margin-top: 14px;
+    padding: 12px 16px;
+    border-left: 4px solid #b47850;
+    background: #fbf4ed;
+    color: #6d5a4b;
+    font-size: 14px;
+    line-height: 1.6;
+  }
+  .panel { margin-top: 24px; }
+  .panel:first-of-type { margin-top: 0; }
+  .badge {
+    display: inline-flex;
+    align-items: center;
+    padding: 6px 14px;
+    border-radius: 999px;
+    font-size: 15px;
+    font-weight: 600;
+    margin-bottom: 10px;
+  }
+  .before { background: #eef1f4; color: #56636c; }
+  .after { background: #e8f3ea; color: #2f7d4d; }
+  .after-extra { background: #f7eadf; color: #a85d32; }
+  .caption { font-size: 15px; line-height: 1.55; color: #5d6b75; margin: 0 0 12px; }
+  .shot {
+    width: 100%;
+    border: 1px solid #dbe1e5;
+    border-radius: 10px;
+    overflow: hidden;
+    background: #faf8f4;
+  }
+  .shot img { display: block; width: 100%; height: auto; }
+  .crop { height: 1220px; overflow: hidden; }
+  .crop img { width: 100%; }
+  .divider { height: 1px; background: #edf0f2; margin: 30px 0 28px; }
+  .legend { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 16px; }
+  .tag {
+    font-size: 13px;
+    padding: 5px 10px;
+    border-radius: 6px;
+    background: #f4f6f8;
+    color: #60707a;
+  }
+</style>
+</head>
+<body>
+<div class="page">
+
+  <section class="board" id="import">
+    <h2>01 · 导入文件</h2>
+    <p class="lead">去掉导入前必选月份和重复的文件选择控件；虚线框本身成为唯一入口，期间改为文件解析结果，在预览中确认。</p>
+
+    <div class="panel">
+      <div class="badge before">修改前</div>
+      <p class="caption">上传前必须先选年份、月份；「选择文件」「选择来源文件」、虚线框提示和空状态重复出现。</p>
+      <div class="shot"><img src="../before/import.png" alt="修改前导入页" /></div>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="panel">
+      <div class="badge after">修改后（设计示意）</div>
+      <p class="caption">不再提前选择月份；仅保留账户范围。虚线框可直接点击或拖放，选完后「解析文件」。</p>
+      <div class="shot"><img src="../after/import-empty.png" alt="修改后导入页（未选择文件）" /></div>
+    </div>
+
+    <div class="panel">
+      <div class="badge after-extra">修改后 · 已选择文件</div>
+      <p class="caption">文件列表、大小、来源类型和移除操作保留；多年度账单可一次选中。</p>
+      <div class="shot"><img src="../after/import.png" alt="修改后导入页（已选择文件）" /></div>
+    </div>
+
+    <div class="note">
+      mock 回显说明：项目内保存一份样例 JSON；点击上传后，任意文件都按该 JSON 回显，不需要解析真实文件内容，也不依赖上传文件的扩展名或名称。
+    </div>
+  </section>
+
+  <section class="board" id="preview">
+    <h2>02 · 导入预览与流水范围</h2>
+    <p class="lead">文件明细中的「流水范围」就是确认入口：默认展示解析结果，每个文件都可直接修改；不再额外增加识别期间或覆盖确认模块。</p>
+
+    <div class="panel">
+      <div class="badge before">修改前</div>
+      <p class="caption">上传前必须先选年月；文件范围只读，跨月、跨年批次无法一次处理。</p>
+      <div class="shot crop"><img src="../current/preview.png" alt="修改前导入预览" /></div>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="panel">
+      <div class="badge after">修改后（设计示意）</div>
+      <p class="caption">列名改为「流水范围」，每行是两个可直接修改的日期输入框，默认值来自解析结果；页面不再出现独立的「识别期间」或「覆盖确认」模块。</p>
+      <div class="shot crop"><img src="../after/preview.png" alt="修改后导入预览" /></div>
+    </div>
+
+    <div class="note">
+      示意中的「2024-01-01 ~ 2026-12-28、36 个月、324 个事件」来自项目内的样例 JSON；任意文件上传后都按此回显，不解析真实内容。真实日期由正式解析器产出。
+    </div>
+  </section>
+
+  <section class="board" id="transactions">
+    <h2>03 · 交易列表入口精简</h2>
+    <p class="lead">不改原有「导入」菜单，只删除本次新增的「对账工作台」按钮；多源导入由用户从顶栏「多源对账」进入工作台。</p>
+
+    <div class="panel">
+      <div class="badge before">修改前</div>
+      <p class="caption">同一排同时出现「对账工作台」和「导入」，前者指向多源工作台，后者是原有单文件导入。</p>
+      <div class="shot"><img src="../current/transactions.png" alt="修改前交易列表" /></div>
+    </div>
+
+    <div class="divider"></div>
+
+    <div class="panel">
+      <div class="badge after">修改后（设计示意）</div>
+      <p class="caption">只删除「对账工作台」；原有「导入」按钮及其菜单完全不变。多源对账入口仍为顶栏的「多源对账」图标。</p>
+      <div class="shot"><img src="../after/transactions.png" alt="修改后交易列表" /></div>
+    </div>
+
+    <div class="legend">
+      <span class="tag">删除「对账工作台」按钮</span>
+      <span class="tag">原有「导入」按钮保持不变</span>
+      <span class="tag">顶栏「多源对账」进入工作台</span>
+    </div>
+  </section>
+
+</div>
+</body>
+</html>

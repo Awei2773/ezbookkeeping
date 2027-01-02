@@ -31,6 +31,14 @@ type XOrmDatabase struct {
 	engineGroup  *xorm.EngineGroup
 }
 
+// Close closes the underlying database engine and its connection pool.
+func (db *XOrmDatabase) Close() error {
+	if db == nil || db.engineGroup == nil {
+		return nil
+	}
+	return db.engineGroup.Close()
+}
+
 // NewSession starts a new session with the specified context
 func (db *XOrmDatabase) NewSession(c core.Context) DatabaseSession {
 	return &XOrmSession{

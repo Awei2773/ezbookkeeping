@@ -1508,7 +1508,7 @@ func TestCreateTransactionByScheduledTransactionTemplate_MidnightDSTStartAndEndD
 func TestCreateTransactionByScheduledTransactionTemplate_AmbiguousMidnight(t *testing.T) {
 	location, err := time.LoadLocation("America/Havana")
 	assert.Equal(t, nil, err)
-	startTime, err := utils.ParseFromLongDateFirstTimeInTimezone("2026-11-01", location)
+	startTime, err := utils.ParseFromLongDateFirstTimeInTimezone("2020-11-01", location)
 	assert.Equal(t, nil, err)
 	startUnixTime := startTime.Unix()
 	template := &models.TransactionTemplate{
@@ -1517,15 +1517,15 @@ func TestCreateTransactionByScheduledTransactionTemplate_AmbiguousMidnight(t *te
 		ScheduledFrequency:     "1",
 		ScheduledStartTime:     &startUnixTime,
 		ScheduledTimezoneName:  "America/Havana",
-		CreatedUnixTime:        time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC).Unix(),
+		CreatedUnixTime:        time.Date(2020, 1, 1, 0, 0, 0, 0, time.UTC).Unix(),
 	}
 	template.ScheduledAt = utils.GetScheduledTransactionScheduledAt(template.CreatedUnixTime, location)
-	startTimeInUTC := time.Date(2026, 11, 1, 5, 0, 0, 0, time.UTC)
-	todayFirstUnixTimeInUTC := time.Date(2026, 11, 1, 0, 0, 0, 0, time.UTC).Unix()
+	startTimeInUTC := time.Date(2020, 11, 1, 5, 0, 0, 0, time.UTC)
+	todayFirstUnixTimeInUTC := time.Date(2020, 11, 1, 0, 0, 0, 0, time.UTC).Unix()
 
 	expectedValue := &models.Transaction{
 		Type:              models.TRANSACTION_DB_TYPE_EXPENSE,
-		TransactionTime:   time.Date(2026, 11, 1, 4, 0, 0, 0, time.UTC).Unix() * 1000,
+		TransactionTime:   time.Date(2020, 11, 1, 4, 0, 0, 0, time.UTC).Unix() * 1000,
 		TimezoneUtcOffset: -240,
 		CreatedIp:         "127.0.0.1",
 		ScheduledCreated:  true,

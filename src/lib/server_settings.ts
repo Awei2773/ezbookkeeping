@@ -51,6 +51,14 @@ export function isDataImportingEnabled(): boolean {
     return getServerSetting('i') === 1;
 }
 
+/**
+ * mock 服务专用开关：mock 不解析文件内容，但真实后端需要完整文件。
+ * 开启后上传仍走同一 multipart 接口，只是不传输整份大文件字节。
+ */
+export function isMockModeEnabled(): boolean {
+    return getServerSetting('m') === 1;
+}
+
 export function getOAuth2Provider(): string {
     return getServerSetting('op') as string;
 }

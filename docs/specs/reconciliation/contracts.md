@@ -1,6 +1,6 @@
 # 详细设计输入 · 数据、写入与验收
 
-> 本文保留初期行为规格。接口路径、响应与重试语义以 [S03](testing/S03-contract.md) 及[最小契约](testing/_probes/s03/reconciliation.openapi.yaml) 为准。
+> 本文保留初期行为规格。导入/提交/进度/重试的最小契约以 [S03](testing/S03-contract.md)、[最小 OpenAPI](testing/_probes/s03/reconciliation.openapi.yaml) 和 [主契约](../../contracts/reconciliation.openapi.yaml) 为准；工作台 P1–P10 的已落地接口以 [工作台接口契约](workbench-api.md) 为准。
 
 [主规格](../multi-source-reconciliation.md) · [页面](pages.md) · [决策](decisions.md)
 

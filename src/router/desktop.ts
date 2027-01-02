@@ -15,6 +15,8 @@ import HomePage from '@/views/desktop/HomePage.vue';
 
 import TransactionListPage from '@/views/desktop/transactions/ListPage.vue';
 
+import ReconciliationWorkspacePage from '@/views/desktop/reconciliation/WorkspacePage.vue';
+
 import StatisticsTransactionPage from '@/views/desktop/statistics/TransactionPage.vue';
 
 import InsightsExplorerPage from '@/views/desktop/insights/ExplorerPage.vue';
@@ -126,6 +128,11 @@ const router = createRouter({
                 initKeyword: route.query['keyword'],
                 initMatchMode: route.query['matchMode']
             })
+        },
+        {
+            path: '/reconciliation',
+            component: ReconciliationWorkspacePage,
+            beforeEnter: checkLogin
         },
         {
             path: '/statistics/transaction',

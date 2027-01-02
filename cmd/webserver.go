@@ -515,6 +515,50 @@ func startWebServer(c *core.CliContext) error {
 			apiV1Route.POST("/exchange_rates/user_custom/update.json", bindApi(api.ExchangeRates.UserCustomExchangeRateUpdateHandler, config))
 			apiV1Route.POST("/exchange_rates/user_custom/delete.json", bindApi(api.ExchangeRates.UserCustomExchangeRateDeleteHandler, config))
 
+			// Multi-source Reconciliation
+			if config.EnableReconciliation {
+				reconciliationRoute := apiV1Route.Group("/reconciliation")
+				{
+					reconciliationRoute.GET("/meta.json", bindApi(api.Reconciliations.MetaHandler, config))
+					reconciliationRoute.GET("/overview.json", bindApi(api.Reconciliations.OverviewHandler, config))
+					reconciliationRoute.GET("/rows.json", bindApi(api.Reconciliations.RowsHandler, config))
+					reconciliationRoute.GET("/coverage.json", bindApi(api.Reconciliations.CoverageHandler, config))
+					reconciliationRoute.GET("/review.json", bindApi(api.Reconciliations.ReviewHandler, config))
+					reconciliationRoute.GET("/review/detail.json", bindApi(api.Reconciliations.ReviewDetailHandler, config))
+					reconciliationRoute.GET("/accounts.json", bindApi(api.Reconciliations.AccountsHandler, config))
+					reconciliationRoute.GET("/statements.json", bindApi(api.Reconciliations.StatementsHandler, config))
+					reconciliationRoute.GET("/stats.json", bindApi(api.Reconciliations.StatsHandler, config))
+					reconciliationRoute.GET("/batches.json", bindApi(api.Reconciliations.BatchesHandler, config))
+					reconciliationRoute.GET("/invest.json", bindApi(api.Reconciliations.InvestHandler, config))
+					reconciliationRoute.GET("/settings.json", bindApi(api.Reconciliations.SettingsHandler, config))
+					reconciliationRoute.POST("/batches/create.json", bindApi(api.Reconciliations.CreateBatchHandler, config))
+					reconciliationRoute.POST("/batches/upload.json", bindApi(api.Reconciliations.UploadFileHandler, config))
+					reconciliationRoute.POST("/batches/analyze.json", bindApi(api.Reconciliations.AnalyzeBatchHandler, config))
+					reconciliationRoute.POST("/batches/confirm_accounts.json", bindApi(api.Reconciliations.ConfirmAccountsHandler, config))
+					reconciliationRoute.GET("/batches/preview.json", bindApi(api.Reconciliations.PreviewHandler, config))
+					reconciliationRoute.POST("/batches/commit.json", bindApi(api.Reconciliations.CommitHandler, config))
+					reconciliationRoute.GET("/batches/progress.json", bindApi(api.Reconciliations.ProgressHandler, config))
+					reconciliationRoute.POST("/batches/retry.json", bindApi(api.Reconciliations.RetryHandler, config))
+					reconciliationRoute.POST("/events/resolve.json", bindApi(api.Reconciliations.ResolveEventHandler, config))
+					reconciliationRoute.POST("/review/decide.json", bindApi(api.Reconciliations.DecideReviewEventHandler, config))
+					reconciliationRoute.POST("/review/retry.json", bindApi(api.Reconciliations.RetryReviewHandler, config))
+					reconciliationRoute.POST("/transactions/category.json", bindApi(api.Reconciliations.EditCategoryHandler, config))
+					reconciliationRoute.POST("/anchors.json", bindApi(api.Reconciliations.SetAnchorHandler, config))
+					reconciliationRoute.POST("/statements/opening-preview.json", bindApi(api.Reconciliations.OpeningPreviewHandler, config))
+					reconciliationRoute.POST("/statements/opening-confirm.json", bindApi(api.Reconciliations.OpeningConfirmHandler, config))
+					reconciliationRoute.POST("/batches/undo-preview.json", bindApi(api.Reconciliations.UndoPreviewHandler, config))
+					reconciliationRoute.POST("/batches/undo.json", bindApi(api.Reconciliations.UndoHandler, config))
+					reconciliationRoute.POST("/batches/reopen.json", bindApi(api.Reconciliations.ReopenHandler, config))
+					reconciliationRoute.POST("/invest/valuations.json", bindApi(api.Reconciliations.SaveValuationsHandler, config))
+					reconciliationRoute.POST("/invest/plans.json", bindApi(api.Reconciliations.SavePlanHandler, config))
+					reconciliationRoute.POST("/invest/plans/note.json", bindApi(api.Reconciliations.SavePlanNoteHandler, config))
+					reconciliationRoute.POST("/invest/allocations.json", bindApi(api.Reconciliations.SetAllocationsHandler, config))
+					reconciliationRoute.POST("/settings/binding.json", bindApi(api.Reconciliations.BindBrokerHandler, config))
+					reconciliationRoute.POST("/settings/rules/remove.json", bindApi(api.Reconciliations.RemoveRuleHandler, config))
+					reconciliationRoute.POST("/settings/suggestion.json", bindApi(api.Reconciliations.SetSuggestionHandler, config))
+				}
+			}
+
 			// System
 			apiV1Route.GET("/systems/version.json", bindApi(api.Systems.VersionHandler, config))
 		}

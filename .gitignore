@@ -140,6 +140,7 @@ node_modules/
 
 # Node.js Build Target
 dist/
+dist-test/
 
 # Visual Studio Code
 .vscode/

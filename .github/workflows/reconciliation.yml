@@ -1,0 +1,71 @@
+name: Reconciliation Verification
+
+on:
+  pull_request:
+  push:
+    branches:
+      - feat/multi-source-reconciliation
+      - feat/multi-source-reconciliation-s05
+
+concurrency:
+  group: reconciliation-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  reconciliation:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v6
+
+      - name: Set up Go
+        uses: actions/setup-go@v6
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Node
+        uses: actions/setup-node@v6
+        with:
+          node-version: '26.13.0'
+          cache: npm
+
+      - name: Install system dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y poppler-utils fonts-noto-cjk
+
+      - name: Install frontend dependencies
+        run: npm ci --ignore-scripts --no-audit --no-fund
+
+      - name: Go reconciliation database and parser tests
+        env:
+          CGO_ENABLED: '1'
+          BUILD_PIPELINE: '1'
+          CHECK_3RD_API: '0'
+        run: |
+          go test ./pkg/reconciliation ./pkg/converters/reconciliation -count=1
+          go test ./pkg/services -run 'TestReconciliation' -count=1 -timeout 30m
+
+      - name: Frontend type check
+        env:
+          NODE_OPTIONS: --max-old-space-size=3584
+        run: npx vue-tsc --noEmit
+
+      - name: Frontend reconciliation unit tests
+        run: |
+          npx vitest run src/lib/__tests__/reconciliation.test.ts src/lib/__tests__/reconciliationWorkspace.test.ts
+
+      - name: OpenAPI contract test
+        working-directory: docs/specs/reconciliation/testing/_probes/s03
+        run: |
+          npm ci --ignore-scripts --no-audit --no-fund
+          npm run types
+          npm test
+
+      - name: Install Playwright Chromium
+        run: npx playwright-core install --with-deps chromium
+
+      - name: Real backend Playwright acceptance
+        run: ./scripts/e2e-reconciliation-real.sh
